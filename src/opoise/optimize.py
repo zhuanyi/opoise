@@ -11,15 +11,19 @@ otherwise rebind the package attribute solve to this module and break callers.
 """
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 import cvxpy as cp
 import numpy as np
 
-from .compiler import Row, compile_problem, run
+from .compiler import CompiledProblem, Row, compile_problem, row_duals, run
+from .constraints import ConstraintBase
 from .diagnostics import risk_report
 from .errors import OpoiseError, SolverCapabilityError, SolverNotAvailableError
 from .infeasibility import find_conflict
 from .models import Problem
 from .result import ConstraintRowReport, Diagnostics, Result, Status
+from .soft import penalty_value
 
 _STATUS = {
     "optimal": "optimal",
@@ -53,7 +57,12 @@ def map_status(raw: str) -> Status:
     return _STATUS.get(raw, "error")
 
 
-def evaluate_rows(rows: list[Row], binding_tol: float) -> list[ConstraintRowReport]:
+def evaluate_rows(
+    rows: list[Row],
+    binding_tol: float,
+    duals: Mapping[str, float | None] | None = None,
+    constraints: Mapping[str, ConstraintBase] | None = None,
+) -> list[ConstraintRowReport]:
     """Measure every row at the solution and flag binding and violated rows.
 
     The slack of an element is its smallest distance to a finite bound,
@@ -67,6 +76,14 @@ def evaluate_rows(rows: list[Row], binding_tol: float) -> list[ConstraintRowRepo
         Rows of a compiled problem, with solver values on their expressions.
     binding_tol : float
         Base tolerance for a row to count as binding.
+    duals : mapping of str to float or None, optional
+        Shadow price per row label, as returned by compiler.row_duals; omitted
+        or None leaves every report's dual at None.
+    constraints : mapping of str to ConstraintBase, optional
+        The problem's constraints by name; a row of a constraint with a soft
+        specification is reported as soft with its penalty, a row of a
+        prioritised constraint as priority with its level, and every row is
+        reported as hard with penalty 0 when the mapping is omitted or None.
 
     Returns
     -------
@@ -81,6 +98,10 @@ def evaluate_rows(rows: list[Row], binding_tol: float) -> list[ConstraintRowRepo
     """
     reports: list[ConstraintRowReport] = []
     for row in rows:
+        constraint = None if constraints is None else constraints.get(row.constraint)
+        spec = getattr(constraint, "soft", None)
+        priority = getattr(constraint, "priority", None)
+        mode = "soft" if spec is not None else ("priority" if priority is not None else "hard")
         values = np.asarray(row.expr.value, dtype=float).reshape(-1)
         for position, label in enumerate(row.labels):
             value = float(values[position])
@@ -95,6 +116,7 @@ def evaluate_rows(rows: list[Row], binding_tol: float) -> list[ConstraintRowRepo
                 raise OpoiseError(f"internal: row '{label}' has no finite bound")
             slack, bound = min(sides, key=lambda side: side[0])
             tolerance = binding_tol * max(1.0, abs(bound))
+            violation = max(0.0, -float(slack))
             reports.append(
                 ConstraintRowReport(
                     constraint=row.constraint,
@@ -105,9 +127,90 @@ def evaluate_rows(rows: list[Row], binding_tol: float) -> list[ConstraintRowRepo
                     slack=float(slack),
                     binding=bool(abs(slack) <= tolerance),
                     violated=bool(slack < -tolerance),
+                    dual=None if duals is None else duals.get(label),
+                    mode=mode,
+                    violation=violation,
+                    penalty=0.0 if spec is None else penalty_value(spec, violation),
+                    priority=priority,
                 )
             )
     return reports
+
+
+def _optimal_result(
+    problem: Problem,
+    compiled: CompiledProblem,
+    status: Status,
+    seconds: float,
+    objective_value: float,
+    message: str,
+) -> Result:
+    """Measure the solved weights of a compiled problem and build its Result.
+
+    The weights come from the compilation context, the row reports and duals
+    from the compiled rows and their parts, so the caller must have solved a
+    problem built from these rows and parts. The objective value is passed in
+    because the solved problem need not be compiled.cvx (a hierarchy solves
+    capped copies of it).
+
+    Parameters
+    ----------
+    problem : Problem
+        The problem that was compiled.
+    compiled : CompiledProblem
+        Compiled problem whose variable and rows hold the solution values.
+    status : Status
+        "optimal" or "optimal_inaccurate".
+    seconds : float
+        Solver seconds to report.
+    objective_value : float
+        Optimal value of the solved problem.
+    message : str
+        Message of the result.
+
+    Returns
+    -------
+    Result
+        The result with weights, trades and diagnostics and no hierarchy.
+    """
+    settings = problem.settings
+    context = compiled.context
+    weights_vector = np.asarray(context.w.value, dtype=float).reshape(-1)
+    weights = {
+        asset_id: float(weights_vector[position]) for position, asset_id in enumerate(context.ids)
+    }
+    trades = {
+        asset_id: float(weights_vector[position] - context.w0[position])
+        for position, asset_id in enumerate(context.ids)
+    }
+    reports = evaluate_rows(
+        compiled.rows,
+        settings.binding_tol,
+        row_duals(compiled),
+        {constraint.name: constraint for constraint in problem.constraints},
+    )
+    diagnostics = Diagnostics(
+        portfolio=risk_report(problem, weights),
+        active=(
+            risk_report(problem, weights, active=True) if problem.benchmark is not None else None
+        ),
+        beta=float(context.beta @ weights_vector) if context.beta is not None else None,
+        turnover=float(sum(abs(trade) for trade in trades.values())),
+        constraints=reports,
+        binding=[report.row for report in reports if report.binding],
+        relaxed=[report.row for report in reports if report.mode != "hard" and report.violated],
+        penalty=float(sum(report.penalty for report in reports)),
+    )
+    return Result(
+        status=status,
+        solver=settings.solver,
+        solve_seconds=seconds,
+        objective_value=objective_value,
+        weights=weights,
+        trades=trades,
+        diagnostics=diagnostics,
+        message=message,
+    )
 
 
 def solve(problem: Problem) -> Result:
@@ -146,6 +249,13 @@ def solve(problem: Problem) -> Result:
     through opoise.sca, which iterates convex subproblems and reports whether
     it converged. The result then also carries a ScaReport.
 
+    A problem with a prioritised constraint is first solved as stated. If that
+    is infeasible, opoise.hierarchy relaxes the priority levels one at a time
+    and solves the problem again with every level held at its best value; the
+    result then carries a HierarchyReport, and the status is optimal when that
+    last solve is. Any other outcome of the first solve is returned as it is,
+    with a HierarchyReport that says nothing was relaxed.
+
     Examples
     --------
     >>> from opoise import Budget, Problem, RiskTerm, solve, synthetic_data
@@ -173,44 +283,26 @@ def solve(problem: Problem) -> Result:
             "use CLARABEL, SCS or MOSEK"
         )
     raw, seconds, error = run(compiled.cvx, settings)
+    prioritised = any(constraint.priority is not None for constraint in problem.constraints)
+    if prioritised:
+        from .hierarchy import _as_stated, solve_hierarchy
     if raw == "solver_error":
-        return Result(status="error", solver=settings.solver, solve_seconds=seconds, message=error)
+        result = Result(status="error", solver=settings.solver, solve_seconds=seconds, message=error)
+        return _as_stated(problem, result) if prioritised else result
     status = map_status(raw)
     if status in ("optimal", "optimal_inaccurate"):
-        context = compiled.context
-        weights_vector = np.asarray(context.w.value, dtype=float).reshape(-1)
-        weights = {
-            asset_id: float(weights_vector[position])
-            for position, asset_id in enumerate(context.ids)
-        }
-        trades = {
-            asset_id: float(weights_vector[position] - context.w0[position])
-            for position, asset_id in enumerate(context.ids)
-        }
-        reports = evaluate_rows(compiled.rows, settings.binding_tol)
-        diagnostics = Diagnostics(
-            portfolio=risk_report(problem, weights),
-            active=(
-                risk_report(problem, weights, active=True)
-                if problem.benchmark is not None
-                else None
-            ),
-            beta=float(context.beta @ weights_vector) if context.beta is not None else None,
-            turnover=float(sum(abs(trade) for trade in trades.values())),
-            constraints=reports,
-            binding=[report.row for report in reports if report.binding],
+        result = _optimal_result(
+            problem,
+            compiled,
+            status,
+            seconds,
+            float(compiled.cvx.value),
+            "solver reported reduced accuracy" if status == "optimal_inaccurate" else "",
         )
-        return Result(
-            status=status,
-            solver=settings.solver,
-            solve_seconds=seconds,
-            objective_value=float(compiled.cvx.value),
-            weights=weights,
-            trades=trades,
-            diagnostics=diagnostics,
-            message="solver reported reduced accuracy" if status == "optimal_inaccurate" else "",
-        )
+        return _as_stated(problem, result) if prioritised else result
     if status == "infeasible":
+        if prioritised:
+            return solve_hierarchy(problem, seconds)
         if settings.diagnose_infeasibility:
             report = find_conflict(problem)
             return Result(
@@ -226,6 +318,7 @@ def solve(problem: Problem) -> Result:
             solve_seconds=seconds,
             message="infeasible (diagnosis disabled)",
         )
-    return Result(
+    result = Result(
         status=status, solver=settings.solver, solve_seconds=seconds, message=f"solver status {raw}"
     )
+    return _as_stated(problem, result) if prioritised else result

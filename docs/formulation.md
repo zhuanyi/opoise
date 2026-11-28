@@ -391,6 +391,194 @@ infeasibility. The reported row value and `result.sca.shares` are the true
 shares of the final weights, never the approximation. Every subproblem has a
 convex quadratic constraint and is not a QP, so OSQP refuses the problem.
 
+## Soft constraints and priorities
+
+### Soft constraints
+
+A constraint with a `soft` specification may be violated, at a price. Every
+element $i$ of its row with a finite lower bound $l_i$ gets a slack
+$s^{-}_i \ge 0$, and every element with a finite upper bound $u_i$ gets a slack
+$s^{+}_i \ge 0$ (an element with both bounds, an equality included, gets both):
+
+$$
+e_i(w) \ge l_i - s^{-}_i, \qquad e_i(w) \le u_i + s^{+}_i .
+$$
+
+With $\rho$ the `penalty` and $\sigma$ the `scale` of the specification, the
+slacks cost
+
+$$
+\text{L1: } P = \frac{\rho}{\sigma} \sum_i \left( s^{-}_i + s^{+}_i \right),
+\qquad
+\text{L2: } P = \frac{\rho}{\sigma^{2}} \sum_i \left( (s^{-}_i)^{2} + (s^{+}_i)^{2} \right),
+$$
+
+and the problem minimises the objective $f(w)$ plus the penalties of all soft
+rows, subject to the hard rows. For $\rho > 0$ the optimal slack is the
+violation of the element, $\max(0, l_i - e_i, e_i - u_i)$, so the penalty
+reported for a row is the sum of its elements' penalties: $\rho\,v/\sigma$ for
+L1 and $\rho\,(v/\sigma)^{2}$ for L2, with $v$ the violation. The penalty is
+summed over every label of a vector row, so a soft per-asset bound pays once per
+violated asset. `objective_value` is the value of this penalised problem: the
+risk terms plus `diagnostics.penalty`.
+
+`scale` is the violation that counts as one unit, in the unit of the quantity
+the row bounds, so two soft constraints with the same `penalty` trade one unit of
+their own violation at the same cost:
+
+| Constraint | Violation unit |
+|---|---|
+| `Budget`, `AssetBounds`, `TradeBounds`, `GroupBounds` | weight, a fraction of NAV, per label |
+| `LinearBounds` | units of $a^{\top} w$ |
+| `Turnover` | two-way turnover, a fraction of NAV |
+| `RiskCap`, `GroupRiskCap` | risk (standard deviation), not variance |
+| `BetaBounds` | beta |
+| `FactorExposureBounds` | factor exposure |
+| a registered type | the unit of the row's expression |
+
+The L1 penalty is exact: when the hard problem is feasible and $\rho/\sigma$ is
+larger than the absolute dual of every label of the row in the hard solution, the
+soft solution equals the hard one. Below that threshold the constraint relaxes
+until the marginal objective gain equals $\rho/\sigma$, and the row's `dual` then
+has the absolute value $\rho/\sigma$. The L2 penalty never reaches the hard
+solution exactly: the violation is about $|\lambda|\,\sigma^{2}/(2\rho)$ for a
+multiplier $\lambda$ and shrinks as the penalty grows. So the working rule is to
+solve the problem hard, read the `dual` of the row, and set `penalty` above
+$|\text{dual}| \cdot \sigma$ for a nearly hard row or below it to allow a partial
+relaxation. A `penalty` of zero is allowed and means monitor only: the row is
+not enforced, and it is reported with its value, violation and a `dual` of
+`None`.
+
+Convexity: same class as the hard row; L1 adds a linear term, L2 a convex
+quadratic.
+
+### Priority levels
+
+A constraint with a `priority` (an integer of 1 or more, 1 the most important) is
+hard while the problem can be solved as stated. If the problem is infeasible as
+stated, the priority levels are relaxed one at a time by lexicographic goal
+programming (Charnes and Cooper 1961; Ignizio 1976). Constraints that share a
+priority value form one level, and the values need not be consecutive. A
+constraint cannot have both a `priority` and a `soft` specification.
+
+Let $P_1, \dots, P_L$ be the levels in ascending priority value. Every row of a
+prioritised constraint gets slacks exactly as a soft row does, with no penalty,
+and the soft rows keep their penalties. The total violation of level $k$ is the
+plain sum of the slacks of its rows, in the units of those rows:
+
+$$
+V_k(s) = \sum_{r \in P_k} \sum_i \left( s^{-}_{r,i} + s^{+}_{r,i} \right).
+$$
+
+The solve then runs in $L + 2$ steps:
+
+1. The problem as stated, with the prioritised rows hard. If it is not
+   infeasible, its result is returned and nothing is relaxed.
+2. For $k = 1, \dots, L$, minimise $V_k$ subject to the hard rows, the soft
+   rows and the prioritised rows in their elastic form, and the caps of the
+   earlier levels. The optimum is $S_k^{*}$, and the cap is
+   $C_k = S_k^{*} + \tau \max(1, S_k^{*})$, where $\tau$ is
+   `SolverSettings.hierarchy_tol` (default $10^{-6}$).
+3. Minimise the problem's own objective, including the penalties of soft rows,
+   subject to the same rows and $V_k \le C_k$ for every level.
+
+$$
+S_k^{*} = \min_{w, s} \; V_k(s)
+\quad \text{s.t. hard rows, elastic rows, } V_j(s) \le C_j \;\; (j < k).
+$$
+
+The levels are preemptive: no amount of violation at a lower level buys back
+any violation at a higher one, beyond the tolerance $\tau \max(1, S_k^{*})$. A
+level whose minimum is zero holds its rows as if they were hard. Because the
+violations of one level are summed as they are, the rows of a level should share
+a unit; put rows with different units on different levels. The level problems
+ignore the objective and the soft penalties; only the last solve uses them.
+
+The result carries a `HierarchyReport`: `relaxed`, `solves`, `tol` and one
+`LevelReport` per level with its `minimum` ($S_k^{*}$), its `cap` ($C_k$) and the
+`violation` measured on the returned weights, which is within `cap`. When the
+problem is feasible as stated, `relaxed` is false, `solves` is 1, and each
+level's `minimum` and `cap` are `None`. Rows of prioritised constraints report
+`mode` `"priority"` and their `priority`, and the violated ones are listed in
+`diagnostics.relaxed`. The status is `optimal`, or `optimal_inaccurate` when a
+level or the last solve reported reduced accuracy, with a message that names
+each level's violation, because the relaxed problem was solved to optimality.
+The duals come from the last solve, so the dual of a relaxed row is its
+sensitivity under the level caps, not under the hard problem.
+
+The outcomes of the steps are mapped as follows, the first matching row winning:
+
+| Situation | Result |
+|---|---|
+| the problem as stated is optimal, `optimal_inaccurate`, unbounded or fails | returned unchanged, with a report that says nothing was relaxed |
+| the first level is infeasible: the hard and soft rows alone cannot hold | status `infeasible`, with the conflict set over the hard rows only when `diagnose_infeasibility` is on; no prioritised row is part of that set |
+| a level solve reports a solver error, or any status but `optimal`/`optimal_inaccurate` | status `error`, naming the level (a failure at a later level suggests a larger `hierarchy_tol`) |
+| a level or the last solve reports reduced accuracy | status `optimal_inaccurate` |
+| the last solve fails | status `error` |
+| every step is optimal | status `optimal` |
+
+`solve_seconds` is the sum of every solver call. A result without a portfolio
+carries the levels reached so far and no `violation`.
+
+Convexity: each level problem and the final problem are convex of the same class
+as the hard problem plus linear caps.
+
+## Duals
+
+Every row label of a solved problem, except a share-of-risk row, reports a
+shadow price, `dual`: the rate of change of the optimal objective in the bound
+that binds at that label,
+
+$$
+\operatorname{dual} = \frac{\partial f^{*}}{\partial b},
+$$
+
+where $f^{*}$ is the optimal objective and $b$ the bound of the label, moved up
+by one unit (for an equality label both bounds move together). The sign follows
+the kind of bound, with $\lambda$ the multiplier the solver returns for the
+emitted constraint:
+
+$$
+\begin{array}{ll}
+\text{equality } e = b & \operatorname{dual} = -\lambda \\
+\text{lower bound } e \ge l & \operatorname{dual} = +\lambda \\
+\text{upper bound } e \le u & \operatorname{dual} = -\lambda
+\end{array}
+$$
+
+A binding lower bound therefore has `dual >= 0`, because raising it costs
+objective; a binding upper bound has `dual <= 0`, because raising it saves
+objective; an equality label takes either sign; and a label that is not binding
+has a dual of about zero. The unit is objective units per unit of the row's
+bound: with the default risk objective, variance per unit of weight for a weight
+bound, and variance per unit of risk for a risk cap.
+
+The dual is a derivative only where the optimal value is differentiable in the
+bound. At a degenerate point, such as a row binding with a zero multiplier or
+two parallel rows binding together (an asset bound and a trade bound at the same
+value, for instance), the solver returns one of many valid multipliers and only
+their sum is meaningful.
+
+Accuracy follows the solver: Clarabel at a $10^{-9}$ tolerance matches finite
+differences to about $1.3 \times 10^{-6}$, SCS is a first-order method (expect
+about $10^{-4}$), and a status of `optimal_inaccurate` means the duals are
+inaccurate too.
+
+Opoise emits only inequality and equality constraints on one-dimensional row
+expressions; it never builds a semidefinite constraint, and a row is forced to
+be one-dimensional, so no semidefinite row exists. A cone row (a risk cap, a
+group risk cap or a turnover limit) is a scalar inequality on a norm, and the
+solver returns its scalar multiplier, so its dual is a valid sensitivity of the
+cap. A share-of-risk row reports `dual` as `None`: its subproblem multiplier
+belongs to the tangent linearisation, not to the share cap. Duals are keyed by
+row label, so every row label must be unique across the problem; the built-in
+constraints guarantee this by prefixing each label with the constraint name
+(`name` or `name[key]`), a user-registered constraint must follow the same
+convention, and compiling a problem in which a label repeats raises an error that
+names the constraints involved. The dual of a soft row is the sensitivity of the
+penalised problem: for a partially relaxed L1 row its absolute value is
+`penalty / scale`, and for an L2 row `2 * penalty * violation / scale**2`.
+
 ## Infeasibility diagnosis
 
 When a solve returns `infeasible`, `solve` can explain why. With

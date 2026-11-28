@@ -38,7 +38,7 @@ def test_native_file_shape(tmp_path):
     save_workspace(full_problem(), path)
     raw = json.loads(path.read_text())
     assert list(raw) == ["format", "schema_version", "problem"]
-    assert raw["format"] == "opoise-workspace" and raw["schema_version"] == 1
+    assert raw["format"] == "opoise-workspace" and raw["schema_version"] == 2
     assert [c["type"] for c in raw["problem"]["constraints"]][:3] == ["budget", "asset_bounds", "turnover"]
 
 

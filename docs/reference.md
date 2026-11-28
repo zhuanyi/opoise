@@ -10,6 +10,8 @@ On GitHub or Forgejo this page shows only the `:::` directives. Build the site w
 
 ::: opoise.constraints
 
+::: opoise.soft
+
 ::: opoise.objectives
 
 ::: opoise.models
@@ -33,5 +35,7 @@ On GitHub or Forgejo this page shows only the `:::` directives. Build the site w
 ::: opoise.optimize
 
 ::: opoise.infeasibility
+
+::: opoise.hierarchy
 
 ::: opoise.sca

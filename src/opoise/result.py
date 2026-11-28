@@ -97,6 +97,23 @@ class ConstraintRowReport(BaseModel):
     violated : bool
         True when the slack is below minus that tolerance, which can happen on
         a solve that only reached reduced accuracy.
+    dual : float or None
+        Shadow price of this row label: the rate of change of the optimal
+        objective when the bound that binds at this label moves up by one
+        unit. None when the solver returned no dual, or for a share-of-risk
+        row.
+    mode : {"hard", "soft", "priority"}
+        "soft" for a row of a soft constraint, "priority" for a row of a
+        prioritised constraint, otherwise "hard".
+    violation : float
+        How far the row is outside its bounds, max(0, -slack), in the unit of
+        the quantity the row bounds; 0 when the row holds.
+    penalty : float
+        Cost this row adds to the objective: the soft specification's penalty
+        on the violation for a soft row, 0 for every other row.
+    priority : int or None
+        Priority level of the constraint that produced the row, or None when
+        the constraint has no priority.
     """
 
     model_config = _CONFIG
@@ -109,6 +126,11 @@ class ConstraintRowReport(BaseModel):
     slack: float
     binding: bool
     violated: bool
+    dual: float | None = None
+    mode: Literal["hard", "soft", "priority"] = "hard"
+    violation: float = 0.0
+    penalty: float = 0.0
+    priority: int | None = None
 
 
 class Diagnostics(BaseModel):
@@ -131,6 +153,11 @@ class Diagnostics(BaseModel):
         One entry per compiled row, in problem order.
     binding : list of str
         Row labels of the constraints that are binding.
+    relaxed : list of str
+        Row labels of soft and priority rows that are violated at the solution.
+    penalty : float
+        Total penalty of the soft rows, the part of the objective value that is
+        not risk.
     """
 
     model_config = _CONFIG
@@ -141,6 +168,8 @@ class Diagnostics(BaseModel):
     turnover: float
     constraints: list[ConstraintRowReport]
     binding: list[str]
+    relaxed: list[str] = []
+    penalty: float = 0.0
 
 
 class InfeasibilityReport(BaseModel):
@@ -199,6 +228,61 @@ class ScaReport(BaseModel):
     shares: dict[str, dict[str, float]]
 
 
+class LevelReport(BaseModel):
+    """One priority level of a hierarchy solve.
+
+    Attributes
+    ----------
+    priority : int
+        The priority value shared by the level's constraints.
+    constraints : list of str
+        Names of the level's constraints, in problem order.
+    minimum : float or None
+        Smallest total violation the level can reach once the levels above it
+        are held, in the units of the level's rows; None when the problem was
+        feasible as stated or the level was not reached.
+    cap : float or None
+        Cap that later solves put on the level's total violation: minimum plus
+        hierarchy_tol * max(1, minimum); None when minimum is None.
+    violation : float or None
+        Total violation of the level's rows at the returned weights, measured
+        from the row expressions; None when the result has no portfolio.
+    """
+
+    model_config = _CONFIG
+
+    priority: int
+    constraints: list[str]
+    minimum: float | None
+    cap: float | None
+    violation: float | None
+
+
+class HierarchyReport(BaseModel):
+    """How the priority levels of a problem were handled.
+
+    Attributes
+    ----------
+    relaxed : bool
+        True when the problem was infeasible as stated and the levels were
+        relaxed one by one; False when it was solved as stated.
+    solves : int
+        Number of solver calls: 1 when solved as stated, otherwise one for the
+        problem as stated, one per level reached and one for the final solve.
+    tol : float
+        The hierarchy_tol of the solver settings used for the level caps.
+    levels : list of LevelReport
+        One entry per priority value, ascending (most important first).
+    """
+
+    model_config = _CONFIG
+
+    relaxed: bool
+    solves: int
+    tol: float
+    levels: list[LevelReport]
+
+
 Status = Literal["optimal", "optimal_inaccurate", "infeasible", "unbounded", "error"]
 """Solver outcome of a solve: only optimal and optimal_inaccurate carry a portfolio."""
 
@@ -221,7 +305,8 @@ class Result(BaseModel):
         Wall-clock seconds spent inside the solver; compilation, diagnostics
         and infeasibility diagnosis are excluded.
     objective_value : float or None
-        Optimal objective value, or None when there is no solution.
+        Optimal objective value, the risk terms plus the penalties of soft
+        rows (diagnostics.penalty), or None when there is no solution.
     weights : dict of str to float or None
         Portfolio weights in universe order, fractions of NAV.
     trades : dict of str to float or None
@@ -236,8 +321,13 @@ class Result(BaseModel):
         a result (status optimal or optimal_inaccurate); None for a problem
         without a share cap and on the failure paths, where the solve returns
         the base result or a status error without one.
+    hierarchy : HierarchyReport or None
+        Priority-level report when the problem has a prioritised constraint,
+        otherwise None.
     message : str
-        Empty on success, otherwise an explanation of a non-optimal status.
+        Empty when the problem was solved as stated; the relaxation summary when
+        the priority hierarchy relaxed levels; otherwise an explanation of a
+        non-optimal status.
     """
 
     model_config = _CONFIG
@@ -251,4 +341,5 @@ class Result(BaseModel):
     diagnostics: Diagnostics | None = None
     infeasibility: InfeasibilityReport | None = None
     sca: ScaReport | None = None
+    hierarchy: HierarchyReport | None = None
     message: str = ""

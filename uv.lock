@@ -661,7 +661,7 @@ requires-dist = [
     { name = "cvxpy", specifier = ">=1.9,<2" },
     { name = "mosek", marker = "extra == 'mosek'" },
     { name = "numpy", specifier = ">=2.0" },
-    { name = "pydantic", specifier = ">=2.10,<3" },
+    { name = "pydantic", specifier = ">=2.12,<3" },
     { name = "pyyaml", specifier = ">=6.0" },
     { name = "scipy", specifier = ">=1.13" },
 ]

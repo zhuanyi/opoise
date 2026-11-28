@@ -6,7 +6,21 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-11-28
+
 - CI: update actions/checkout to v7.0.1 and astral-sh/setup-uv to v10.4.0 (Node.js 24).
+
+### Added
+
+- Shadow prices: every constraint row reports `dual`, the sensitivity of the optimal objective to its binding bound.
+- Soft constraints: any constraint except a share-of-risk cap takes a `soft` specification (`SoftSpec`: an L1 or L2 penalty with a scale) and may then be violated at a price; every row report carries `mode`, `violation` and `penalty`, and `Diagnostics` lists the `relaxed` rows and the total `penalty`.
+- Priority levels: any constraint except a share-of-risk cap takes a `priority` (an integer, 1 the most important). A problem that is infeasible as stated is relaxed level by level by lexicographic goal programming, and `Result.hierarchy` (`HierarchyReport`, `LevelReport`) reports each level's minimum, cap and violation; the new solver setting `hierarchy_tol` sets the tolerance of the level caps.
+
+### Changed
+
+- Workspace files are written with schema_version 2; files with schema_version 1 still load.
+- Opoise now requires pydantic 2.12 or later.
+- Compiling a problem in which two rows share a label, or one row repeats a label, raises an error that names the constraints; before, the second row silently overwrote the first row's dual.
 
 ## [0.2.0] - 2026-11-27
 

@@ -9,7 +9,7 @@ description = "Convex portfolio construction engine on cvxpy: risk objectives, c
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.12"
-dependencies = ["cvxpy>=1.9,<2", "clarabel>=0.11", "numpy>=2.0", "scipy>=1.13", "pydantic>=2.10,<3", "pyyaml>=6.0"]
+dependencies = ["cvxpy>=1.9,<2", "clarabel>=0.11", "numpy>=2.0", "scipy>=1.13", "pydantic>=2.12,<3", "pyyaml>=6.0"]
 
 [project.optional-dependencies]
 # Commercial solver (MOSEK), licensed by the user: deliberately outside the licence

@@ -21,8 +21,11 @@ from .models import Problem
 WORKSPACE_FORMAT = "opoise-workspace"
 """Value of the format key carried by every native workspace document."""
 
-SCHEMA_VERSION = 1
-"""Value of the schema_version key carried by every native workspace document."""
+SCHEMA_VERSION = 2
+"""Value of the schema_version key written into every native workspace document."""
+
+SUPPORTED_SCHEMA_VERSIONS = (1, 2)
+"""Schema versions the native loader reads."""
 
 _SUFFIXES = frozenset({".json", ".yaml", ".yml"})
 
@@ -113,8 +116,8 @@ class NativeWorkspaceLoader:
         ------
         WorkspaceFormatError
             If the file cannot be parsed ("<path>: cannot parse: <error>") or
-            is not a native document with the current schema version
-            ("<path>: expected format 'opoise-workspace' with schema_version 1").
+            is not a native document with a supported schema version
+            ("<path>: expected format 'opoise-workspace' with schema_version 1 or 2").
         pydantic.ValidationError
             If the stored problem is invalid; it propagates unchanged.
         """
@@ -132,10 +135,11 @@ class NativeWorkspaceLoader:
         if (
             not isinstance(data, dict)
             or data.get("format") != WORKSPACE_FORMAT
-            or data.get("schema_version") != SCHEMA_VERSION
+            or data.get("schema_version") not in SUPPORTED_SCHEMA_VERSIONS
         ):
+            versions = " or ".join(str(version) for version in SUPPORTED_SCHEMA_VERSIONS)
             raise WorkspaceFormatError(
-                f"{path}: expected format '{WORKSPACE_FORMAT}' with schema_version {SCHEMA_VERSION}"
+                f"{path}: expected format '{WORKSPACE_FORMAT}' with schema_version {versions}"
             )
         return Problem.model_validate(data.get("problem"))
 

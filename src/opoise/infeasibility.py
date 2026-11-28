@@ -12,6 +12,8 @@ constraint, which can leave the set larger than a true minimal conflict.
 """
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from .compiler import compile_problem, run
 from .models import Problem
 from .result import InfeasibilityReport
@@ -23,11 +25,11 @@ _CONCLUSIVE = frozenset({"infeasible", "optimal"})
 """Raw solver statuses that settle the question either way."""
 
 
-def find_conflict(problem: Problem) -> InfeasibilityReport:
+def find_conflict(problem: Problem, names: Sequence[str] | None = None) -> InfeasibilityReport:
     """Search for a minimal set of constraints that cannot hold together.
 
-    The filter tests every constraint name in problem order against a zero
-    objective. A subset is infeasible when the solver reports infeasible (or
+    The filter tests every searched constraint name in problem order against
+    a zero objective. A subset is infeasible when the solver reports infeasible (or
     infeasible with reduced accuracy); any other answer than infeasible or
     optimal, such as a solver error or reduced accuracy, is inconclusive and
     keeps the constraint in the set, with a note in the message.
@@ -37,6 +39,10 @@ def find_conflict(problem: Problem) -> InfeasibilityReport:
     problem : Problem
         The problem whose constraints should be diagnosed. Its objective is
         ignored: every test minimises zero.
+    names : sequence of str or None
+        The constraint names to search, in the order given. None searches
+        every hard constraint and leaves the soft ones out, since a soft row
+        can always be met through its slack.
 
     Returns
     -------
@@ -45,6 +51,12 @@ def find_conflict(problem: Problem) -> InfeasibilityReport:
         spent and a message naming the set. When the constraints are jointly
         feasible with a zero objective the set is empty and the message says
         the infeasible status came from numerical trouble.
+
+    Raises
+    ------
+    ValueError
+        If names holds a constraint the problem does not have ("unknown
+        constraint name(s): ...").
 
     Examples
     --------
@@ -59,7 +71,10 @@ def find_conflict(problem: Problem) -> InfeasibilityReport:
     >>> report.conflict_set
     ['budget', 'none']
     """
-    names = [constraint.name for constraint in problem.constraints]
+    if names is None:
+        names = [constraint.name for constraint in problem.constraints if constraint.soft is None]
+    else:
+        names = list(names)
 
     def test(subset: list[str]) -> str:
         compiled = compile_problem(problem, subset, feasibility=True)

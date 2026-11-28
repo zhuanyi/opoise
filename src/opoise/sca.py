@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from .compiler import CompiledProblem, compile_problem, run
+from .compiler import CompiledProblem, compile_problem, row_duals, run
 from .diagnostics import risk_report
 from .errors import OpoiseError, SolverCapabilityError
 from .models import Problem
@@ -229,11 +229,12 @@ def _row_reports(
     list of ConstraintRowReport
         One report per row element, in problem order and label order.
     """
+    duals = row_duals(compiled)
     reports: list[ConstraintRowReport] = []
     for row in compiled.rows:
         constraint = cap_of.get(row.constraint)
         if constraint is None:
-            reports.extend(evaluate_rows([row], binding_tol))
+            reports.extend(evaluate_rows([row], binding_tol, duals))
             continue
         for label in row.labels:
             group = label[len(row.constraint) + 1 : -1]
@@ -251,6 +252,7 @@ def _row_reports(
                     slack=float(slack),
                     binding=bool(abs(slack) <= tolerance),
                     violated=bool(slack < -tolerance),
+                    violation=max(0.0, -float(slack)),
                 )
             )
     return reports

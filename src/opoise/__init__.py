@@ -46,11 +46,14 @@ from .registry import Category, categories, register_category, unregister_catego
 from .result import (
     ConstraintRowReport,
     Diagnostics,
+    HierarchyReport,
     InfeasibilityReport,
+    LevelReport,
     Result,
     RiskReport,
     ScaReport,
 )
+from .soft import SoftSpec
 from .synthetic import SyntheticData, synthetic_data
 from .workspace import (
     NativeWorkspaceLoader,
@@ -59,7 +62,7 @@ from .workspace import (
     save_workspace,
 )
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 _LAZY = {"solve": "optimize", "compile_problem": "compiler", "CompiledProblem": "compiler"}
 """Public names that need cvxpy, and the module that defines them."""
@@ -111,7 +114,9 @@ __all__ = [
     "GroupBounds",
     "GroupRiskCap",
     "GroupRiskShareCap",
+    "HierarchyReport",
     "InfeasibilityReport",
+    "LevelReport",
     "LinearBounds",
     "NativeWorkspaceLoader",
     "ObjectiveBase",
@@ -124,6 +129,7 @@ __all__ = [
     "RiskReport",
     "RiskTerm",
     "ScaReport",
+    "SoftSpec",
     "SolverCapabilityError",
     "SolverNotAvailableError",
     "SolverSettings",

@@ -23,7 +23,7 @@ print(load_workspace(path) == problem)
 ```
 
 A native document is a mapping with three keys, in this order: `format` (always
-`opoise-workspace`), `schema_version` (currently 1) and `problem`, the problem
+`opoise-workspace`), `schema_version` (currently 2; files with 1 still load) and `problem`, the problem
 model dumped to JSON values. JSON is written with two-space indentation and a
 trailing newline, YAML without sorting keys, so the file diffs cleanly in
 version control. Loading validates the document and then the problem exactly as
@@ -31,7 +31,7 @@ if it had been constructed in Python: a typo, an unknown constraint type or a
 missing benchmark fails at load time, not at solve time.
 
 The loader rejects a file it cannot parse (`cannot parse` in the message) and a
-file that is not a native document at the current schema version (`expected
+file that is not a native document at a supported schema version (`expected
 format` in the message); both raise `WorkspaceFormatError` from
 `opoise`. A problem that fails validation raises `pydantic.ValidationError`
 unchanged, so the error message names the offending field.
@@ -109,6 +109,22 @@ two-way `turnover` (the sum of absolute trades), and `constraints`: one
 bounds, the `slack` and the `binding` and `violated` flags. The `binding` list
 repeats the labels of the binding rows, so a report can state at a glance which
 limits shaped the portfolio.
+
+Every row report also carries `dual`, the shadow price of its label: the rate of
+change of the optimal objective when the bound that binds at the label moves up
+by one unit. A binding lower bound has a non-negative dual, a binding upper
+bound a non-positive one, and a row that is not binding has a dual of about
+zero. The example below prints the dual of a tracking-error cap that binds.
+
+```python
+from opoise import Budget, Problem, RiskCap, RiskTerm, solve, synthetic_data
+
+data = synthetic_data()
+caps = [Budget(name="budget"), RiskCap(name="te", active=True, limit=0.03)]
+result = solve(Problem(universe=data.universe, risk_model=data.risk_model, benchmark=data.benchmark,
+                       objective=[RiskTerm(aversion=1.0)], constraints=caps))
+print([round(row.dual, 6) for row in result.diagnostics.constraints if row.row == "te"])
+```
 
 A `RiskReport` splits the risk three ways: by asset, by factor plus a specific
 contribution, and by group for every grouping attribute of the universe (assets
@@ -525,6 +541,108 @@ five to ten. Options besides CLARABEL, SCS or MOSEK do not apply here: OSQP is
 refused with `SolverCapabilityError` because every subproblem has a convex
 quadratic constraint and is not a QP.
 
+## Soft constraints and priorities
+
+### Soft constraints
+
+A hard constraint is a wall: if the problem cannot meet it, the solve is
+infeasible. A soft constraint may be violated at a price, which suits a limit
+that is a preference rather than a rule. Give any constraint except a
+`GroupRiskShareCap` a `soft` specification: `SoftSpec(penalty, norm, scale)`.
+`penalty` is the objective cost of one unit of violation (`penalty=0` only
+monitors the row), `norm` is `"l1"` (cost proportional to the violation, the
+default) or `"l2"` (cost proportional to its square), and `scale` is the
+violation that counts as one unit, in the unit of the row (a weight, a risk, a
+beta; `docs/formulation.md` lists them).
+
+To choose the penalty, solve the problem hard first and read the `dual` of the
+row: with an L1 penalty, anything above `abs(dual) * scale` gives the hard
+solution back, and anything below lets the constraint give way. Each row report
+then carries `mode` (`"soft"`, `"priority"` or `"hard"`), `violation` (how far outside its
+bounds the row ended, zero when it holds) and `penalty` (what the row adds to the
+objective). `result.diagnostics.relaxed` lists the soft rows that ended violated,
+`result.diagnostics.penalty` is the total penalty, and `result.objective_value`
+includes it. A soft row held exactly at its bound is `binding`, not `relaxed`.
+
+```python
+from opoise import Budget, Problem, RiskCap, RiskTerm, SoftSpec, solve, synthetic_data
+
+data = synthetic_data()
+
+
+def build(**extra):
+    caps = [Budget(name="budget"), RiskCap(name="te", active=True, limit=0.03, **extra)]
+    return Problem(universe=data.universe, risk_model=data.risk_model, benchmark=data.benchmark,
+                   objective=[RiskTerm(aversion=1.0)], constraints=caps)
+
+
+def te_row(result):
+    return next(row for row in result.diagnostics.constraints if row.row == "te")
+
+
+dual = te_row(solve(build())).dual
+soft = solve(build(soft=SoftSpec(penalty=0.5 * abs(dual))))
+row = te_row(soft)
+print(round(dual, 6), row.mode, round(row.violation, 6), round(row.penalty, 6), soft.diagnostics.relaxed)
+```
+
+A soft constraint is never the cause of an infeasible result, so the conflict
+search leaves it out. A problem cannot combine a soft or prioritised constraint
+with a `GroupRiskShareCap`: it fails validation with a message that names the
+first such constraint.
+
+### Priority levels
+
+A prioritised constraint is hard as long as the problem can be solved with it.
+Give any constraint except a `GroupRiskShareCap` a `priority`, an integer of 1 or
+more with 1 the most important; a constraint cannot have both a `priority` and a
+`soft` specification. If the problem is infeasible as stated, Opoise relaxes the
+levels one at a time: it finds the least violation of level 1 that the hard rows
+allow, holds level 1 to that, finds the least violation of level 2, and so on,
+and then optimises the objective with every level held. Constraints with the same
+value form one level and the values need not be consecutive. The violations of a
+level are added as they are, so give rows with different units different levels.
+
+The example asks for a beta of at least 1.3 and a tracking error of at most 2%
+with long-only weights, which cannot both hold. With the beta first, the beta
+holds and the tracking error gives way; swap the priorities and the tracking
+error holds:
+
+```python
+from opoise import AssetBounds, BetaBounds, Budget, Problem, RiskCap, RiskTerm, solve, synthetic_data
+
+data = synthetic_data()
+
+
+def build(beta_priority, te_priority):
+    caps = [Budget(name="budget"), AssetBounds(name="long_only", lower=0.0),
+            BetaBounds(name="beta_min", lower=1.3, priority=beta_priority),
+            RiskCap(name="te", active=True, limit=0.02, priority=te_priority)]
+    return Problem(universe=data.universe, risk_model=data.risk_model, benchmark=data.benchmark,
+                   objective=[RiskTerm(aversion=1.0)], constraints=caps)
+
+
+for first, second in ((1, 2), (2, 1)):
+    result = solve(build(first, second))
+    report = result.hierarchy
+    print(result.status, report.relaxed, report.solves, result.diagnostics.relaxed)
+    print([(level.priority, level.constraints, round(level.violation, 4)) for level in report.levels])
+```
+
+`result.hierarchy` is `None` for a problem without a prioritised constraint. For
+one, `relaxed` says whether any relaxation happened (false and `solves == 1` when
+the problem was feasible as stated), and each `LevelReport` gives the level's
+`priority`, its `constraints`, the best `minimum` violation it could reach, the
+`cap` that later levels respect (`minimum` plus `hierarchy_tol` times the larger
+of 1 and the minimum, with `hierarchy_tol` a solver setting that defaults to
+`1e-6`) and the `violation` measured on the returned weights. A relaxed result
+has status `optimal` (or `optimal_inaccurate` when a level or the last solve
+reported reduced accuracy), a message that starts with `infeasible as stated`
+and lists each level's violation, and the violated rows in `diagnostics.relaxed`.
+The solve costs the levels plus two solver calls (`hierarchy.solves`). If the
+hard constraints are infeasible on their own, no relaxation can help: the
+status is `infeasible` and the conflict set names hard constraints only.
+
 ## Extending Opoise
 
 The engine has no knowledge of where its data comes from or how a file is
@@ -604,7 +722,10 @@ same kind, and overrides `build(self, ctx)`; `@register_constraint` accepts the
 class or is applied as a decorator, and `register_constraint(MyClass,
 replace=True)` replaces a tag. A row carries its labels, an affine expression,
 or a convex one with upper bounds only; the compiler reports a malformed or
-non-DCP row with the constraint name and its type.
+non-DCP row with the constraint name and its type. Row labels must be unique
+across the problem, because the report and the duals are keyed by label; prefix
+every label with the constraint name, as the built-in constraints do. A label
+that repeats makes compilation fail with an error naming both constraints.
 
 An objective term uses `ObjectiveBase` and `@register_objective`. The
 compiler minimises the sum of the terms, so every term must build a convex

@@ -259,6 +259,10 @@ class SolverSettings(BaseModel):
     sca_tol : float
         Largest maximum weight change between two share-of-risk iterations
         that counts as converged.
+    hierarchy_tol : float
+        Tolerance of the priority levels: a level's total violation may exceed
+        its optimum by hierarchy_tol * max(1, optimum) once the levels below it
+        are solved.
     """
 
     model_config = _CONFIG
@@ -270,6 +274,7 @@ class SolverSettings(BaseModel):
     diagnose_infeasibility: bool = True
     sca_max_iterations: int = Field(default=50, ge=1)
     sca_tol: float = Field(default=1e-6, gt=0)
+    hierarchy_tol: float = Field(default=1e-6, gt=0)
 
 
 class Problem(BaseModel):
@@ -308,8 +313,10 @@ class Problem(BaseModel):
         constraint without a benchmark ("... requires a benchmark"), duplicate
         constraint names ("duplicate constraint name '<name>'"), an attribute
         set on no asset ("constraint '<name>': attribute '<attr>' is not set
-        on any asset") and unknown group or factor labels ("...: unknown group
-        '<g>'", "...: unknown factor '<f>'").
+        on any asset"), unknown group or factor labels ("...: unknown group
+        '<g>'", "...: unknown factor '<f>'") and a share-of-risk cap next to
+        a soft constraint ("share-of-risk caps cannot be combined with soft or
+        prioritised constraints (constraint '<name>')").
     """
 
     model_config = _CONFIG
@@ -368,10 +375,17 @@ class Problem(BaseModel):
                 raise ValueError(f"objective term {index} (active risk) requires a benchmark")
         factor_ids = set(self.risk_model.factor_ids)
         seen: set[str] = set()
+        has_share_cap = any(constraint.requires_sca for constraint in self.constraints)
         for constraint in self.constraints:
             if constraint.name in seen:
                 raise ValueError(f"duplicate constraint name '{constraint.name}'")
             seen.add(constraint.name)
+            # shortcut: soft and priority rows are refused next to share-of-risk caps; revisit when a user needs both
+            if has_share_cap and (constraint.soft is not None or constraint.priority is not None):
+                raise ValueError(
+                    "share-of-risk caps cannot be combined with soft or prioritised constraints "
+                    f"(constraint '{constraint.name}')"
+                )
             if self.benchmark is None and (isinstance(constraint, BetaBounds) or getattr(constraint, "active", False)):
                 raise ValueError(f"constraint '{constraint.name}' requires a benchmark")
             if isinstance(constraint, (GroupBounds, GroupRiskCap, GroupRiskShareCap)):

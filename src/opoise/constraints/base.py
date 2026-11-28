@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, ClassVar
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ..registry import Category, Registry
+from ..soft import SoftSpec
 
 if TYPE_CHECKING:
     from ..context import CompileContext
@@ -66,6 +67,25 @@ class ConstraintBase(BaseModel):
     name : str
         Unique name within a problem; 1-64 characters from A-Z a-z 0-9 _ . : -.
         Row labels in the result are derived from it (name or name[key]).
+    soft : SoftSpec or None
+        Penalty that makes the constraint soft: its row may be violated at the
+        cost the specification charges in the objective. None (the default)
+        keeps the constraint hard.
+    priority : int or None
+        Priority level, 1 being the most important. A prioritised constraint is
+        hard while the problem is feasible as stated; otherwise the levels are
+        relaxed one by one, level 1 first kept as close to satisfied as
+        possible. Constraints that share a value form one level. None (the
+        default) means no priority. Cannot be combined with soft.
+
+    Raises
+    ------
+    pydantic.ValidationError
+        If both soft and priority are set ("constraint '<name>': soft and
+        priority are mutually exclusive"), if priority is not an integer of 1
+        or more, or if the class needs a linearisation point and sets soft or
+        priority ("constraint '<name>' of type '<tag>' cannot be soft or
+        prioritised").
 
     Notes
     -----
@@ -89,6 +109,18 @@ class ConstraintBase(BaseModel):
     """
 
     name: str = Field(pattern=NAME)
+    soft: SoftSpec | None = Field(default=None, exclude_if=lambda value: value is None)
+    priority: int | None = Field(default=None, ge=1, strict=True, exclude_if=lambda value: value is None)
+
+    @model_validator(mode="after")
+    def _check_relaxation(self) -> ConstraintBase:
+        """Refuse soft with priority, and a relaxable constraint that needs a linearisation point."""
+        if self.soft is not None and self.priority is not None:
+            raise ValueError(f"constraint '{self.name}': soft and priority are mutually exclusive")
+        if (self.soft is not None or self.priority is not None) and type(self).requires_sca:
+            tag = getattr(self, "type", type(self).__name__)
+            raise ValueError(f"constraint '{self.name}' of type '{tag}' cannot be soft or prioritised")
+        return self
 
     def build(self, ctx: CompileContext) -> Row:
         """Build the constraint's row for a compilation context.

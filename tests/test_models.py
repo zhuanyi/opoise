@@ -67,8 +67,9 @@ def test_universe_and_bounds_validation():
     with pytest.raises(pydantic.ValidationError):
         RiskCap(name="r", limit=0.0)
     assert Budget(name="b").type == "budget" and Budget(name="b").total == 1.0
+    assert Budget(name="b", soft={"penalty": 2.0}).soft.penalty == 2.0
     with pytest.raises(pydantic.ValidationError, match="Extra inputs are not permitted"):
-        Budget(name="b", soft={"penalty": 2.0})  # soft constraints are not supported, so the extra field is rejected
+        Budget(name="b", soft={"penalty": 2.0, "bogus": 1})  # an unknown key inside soft is still rejected
     with pytest.raises(pydantic.ValidationError, match="String should match pattern"):
         Asset(id="A[1]")  # row labels are name[id], so ids exclude brackets
     with pytest.raises(pydantic.ValidationError, match="'UNASSIGNED' is reserved"):
