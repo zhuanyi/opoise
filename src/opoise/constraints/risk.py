@@ -9,7 +9,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Annotated, ClassVar, Literal
 
 import numpy as np
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from ..errors import OpoiseError
 from ..registry import Category, register_category
@@ -27,6 +27,11 @@ CATEGORY = register_category(Category("RISK", "Risk limits on the portfolio.", "
 class RiskCap(ConstraintBase):
     """Cap total, factor or specific risk (a tracking-error cap when active).
 
+    A cap on a selection of the factors and a cap on a weighted risk are two
+    optional refinements of the same second-order cone: the left side is
+    sqrt(a * factor variance of the selection + b * specific variance), with
+    a and b the weights and the selection a set of named groups or factor ids.
+
     Attributes
     ----------
     name : str
@@ -35,10 +40,33 @@ class RiskCap(ConstraintBase):
         Constant tag "risk_cap".
     measure : str
         "total", "factor" or "specific" risk of the weights or active weights.
+        A cap with factors and neither measure nor weights defaults to
+        "factor"; a cap with weights keeps "total".
     active : bool
         If true, risk is measured on w - benchmark (tracking error).
     limit : float
         Upper bound on that risk, strictly positive, in risk units.
+    factors : list of str or None
+        Optional selection of factor groups or factor ids; the cap then
+        measures the risk of that sub-block with its own covariance block,
+        not a slice of the total factor risk.
+    weights : dict of str to float or None
+        Optional weights on variance, "factor" and "specific" both required
+        and non-negative with at least one positive; the cap measures
+        sqrt(a * factor variance + b * specific variance) over all factors or
+        over the factors selection when both are given.
+
+    Raises
+    ------
+    pydantic.ValidationError
+        If limit is not positive, factors is empty ("List should have at
+        least 1 item ..."), weights is missing a key ("weights: expected the
+        keys 'factor' and 'specific'"), has a negative or non-finite value,
+        or is all zero ("weights: at least one weight must be positive"), a
+        weighted cap does not use measure "total" ("weights requires measure
+        'total'"), factors is used with measure "specific" ("factors
+        requires measure 'factor' or 'total'") or with a zero factor weight
+        ("factors has no effect with a factor weight of 0").
     """
 
     category = CATEGORY
@@ -46,13 +74,51 @@ class RiskCap(ConstraintBase):
     measure: Literal["total", "factor", "specific"] = "total"
     active: bool = False
     limit: float = Field(gt=0)
+    factors: list[str] | None = Field(default=None, min_length=1, exclude_if=lambda value: value is None)
+    weights: dict[Literal["factor", "specific"], Annotated[float, Field(ge=0)]] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _default_measure(cls, data):
+        """Turn a dict with factors and no measure or weights into a factor cap."""
+        if (
+            isinstance(data, dict)
+            and data.get("factors") is not None
+            and data.get("weights") is None
+            and "measure" not in data
+        ):
+            return {**data, "measure": "factor"}
+        return data
+
+    @model_validator(mode="after")
+    def _check_risk_fields(self) -> RiskCap:
+        """Refuse the combinations of measure, factors and weights that have no meaning."""
+        if self.weights is not None:
+            if self.measure != "total":
+                raise ValueError("weights requires measure 'total'")
+            if set(self.weights) != {"factor", "specific"}:
+                raise ValueError("weights: expected the keys 'factor' and 'specific'")
+            if self.weights["factor"] == 0 and self.weights["specific"] == 0:
+                raise ValueError("weights: at least one weight must be positive")
+        if self.factors is not None:
+            if self.measure == "specific":
+                raise ValueError("factors requires measure 'factor' or 'total'")
+            if self.weights is not None and self.weights["factor"] == 0:
+                raise ValueError("factors has no effect with a factor weight of 0")
+        return self
 
     def build(self, ctx: CompileContext) -> Row:
         """Build the row of a RiskCap constraint: a norm of the risk parts.
 
-        The cap is a 2-norm of the risk parts of the weights or active weights,
-        so it is a second-order cone and only carries an upper bound. With
-        active set it is a tracking-error cap.
+        Without factors and weights the cap is a 2-norm of the risk parts of
+        the weights or active weights, exactly as before. Otherwise the row is
+        the norm of the stacked blocks sqrt(a) * factor parts of the selection
+        and sqrt(b) * sqrt(d) times the weights, so its square is a times the
+        factor variance of the selection plus b times the specific variance.
+        Either way it is one scalar second-order cone with an upper bound, and
+        with active set it is a tracking-error cap.
 
         Parameters
         ----------
@@ -66,7 +132,22 @@ class RiskCap(ConstraintBase):
         """
         import cvxpy as cp
 
-        expression = cp.hstack([cp.norm(ctx.risk_parts(ctx.x(self.active), self.measure), 2)])
+        if self.factors is None and self.weights is None:
+            expression = cp.hstack([cp.norm(ctx.risk_parts(ctx.x(self.active), self.measure), 2)])
+        else:
+            x = ctx.x(self.active)
+            if self.weights is not None:
+                factor_weight = float(self.weights["factor"])
+                specific_weight = float(self.weights["specific"])
+            else:
+                factor_weight = 1.0
+                specific_weight = 0.0 if self.measure == "factor" else 1.0
+            blocks = []
+            if factor_weight > 0:
+                blocks.append(np.sqrt(factor_weight) * ctx.factor_parts(x, self.factors))
+            if specific_weight > 0:
+                blocks.append(cp.multiply(np.sqrt(specific_weight) * ctx.sqrt_d, x))
+            expression = cp.hstack([cp.norm(cp.hstack(blocks), 2)])
         return Row(
             constraint=self.name,
             labels=[self.name],

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 _CONFIG = ConfigDict(extra="forbid", frozen=True)
 
@@ -48,6 +48,17 @@ class RiskReport(BaseModel):
         set on at least one asset appears, in order of first appearance, and
         its labels in order of first appearance; assets without the attribute
         are reported under UNASSIGNED.
+    factor_group_risk : dict of str to float
+        Stand-alone risk of each named factor group, sqrt(y_g' F_gg y_g) with
+        y the portfolio's factor exposures, in the dict order of the risk
+        model's factor_groups; empty when the model has no groups. It is not
+        additive: the groups add in quadrature, and the covariance between a
+        group and the other factors is not counted.
+    by_factor_group : dict of str to float
+        Euler contribution of each named factor group to the total risk, the
+        sum of its factors' by_factor values, in the same order. Groups are
+        disjoint, so these add with the ungrouped factors' contributions and
+        specific_contribution to the total risk.
 
     Examples
     --------
@@ -70,6 +81,8 @@ class RiskReport(BaseModel):
     specific_contribution: float
     by_asset: dict[str, float]
     by_group: dict[str, dict[str, float]]
+    factor_group_risk: dict[str, float] = Field(default={}, exclude_if=lambda value: not value)
+    by_factor_group: dict[str, float] = Field(default={}, exclude_if=lambda value: not value)
 
 
 class ConstraintRowReport(BaseModel):

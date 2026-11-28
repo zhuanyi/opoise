@@ -64,7 +64,7 @@ from .workspace import (
     save_workspace,
 )
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"
 
 _LAZY = {"solve": "optimize", "compile_problem": "compiler", "CompiledProblem": "compiler"}
 """Public names that need cvxpy, and the module that defines them."""

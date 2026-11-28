@@ -194,6 +194,45 @@ class CompileContext:
             return cp.multiply(self.sqrt_d, x)
         raise ValueError(f"unknown measure '{measure}'")
 
+    def factor_parts(self, x: cp.Expression, entries: list[str] | None = None) -> cp.Expression:
+        """Return the factor block of the risk parts, optionally of a selection.
+
+        Without entries the block is L-transpose B-transpose x, the factor part
+        of risk_parts, whose squared norm is x-transpose B F B-transpose x. With
+        entries the factor square root is taken from the covariance sub-block of
+        the selected groups or factors, so the squared norm is
+        x-transpose B_S F_SS B_S-transpose x: the covariance inside the
+        selection, not the covariance between the selection and the other
+        factors.
+
+        Parameters
+        ----------
+        x : cvxpy.Expression
+            Weights or active weights, shape (n,).
+        entries : list of str or None
+            Group names or factor ids of the risk model selecting the sub-block,
+            or None for every factor.
+
+        Returns
+        -------
+        cvxpy.Expression
+            Expression whose squared 2-norm is the factor variance of x over all
+            factors, or over the selection.
+
+        Raises
+        ------
+        ValueError
+            From FactorRiskModel.select_factors if an entry is unknown or a
+            factor is selected twice.
+        """
+        if entries is None:
+            return self.LtBt @ x
+        positions = self.problem.risk_model.select_factors(entries)
+        block = self.F[np.ix_(positions, positions)]
+        eigenvalues, eigenvectors = np.linalg.eigh(block)
+        root = eigenvectors * np.sqrt(np.clip(eigenvalues, 0.0, None))
+        return (root.T @ self.B[:, positions].T) @ x
+
     def sigma_times(self, v: np.ndarray) -> np.ndarray:
         """Return the risk covariance applied to a vector, in factor form.
 

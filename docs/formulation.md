@@ -36,6 +36,23 @@ x^{\top} \Sigma x = \lVert L^{\top} B^{\top} x \rVert_2^2 + \lVert \sqrt{d} \cir
 \operatorname{parts}(x) = \begin{bmatrix} L^{\top} B^{\top} x \\ \sqrt{d} \circ x \end{bmatrix}.
 $$
 
+A **factor group** names a non-empty set of factors of the model, and groups
+are disjoint. A **selection** $S$ is the union of the named groups and factor
+ids a risk cap lists. With $B_S$ the columns of $B$ in $S$ and $F_{SS}$ the
+principal sub-block of $F$ on $S$, the variance of the selection uses its own
+square root,
+
+$$
+x^{\top} B_S F_{SS} B_S^{\top} x = \lVert L_S^{\top} B_S^{\top} x \rVert_2^2,
+\qquad
+F_{SS} = L_S L_S^{\top},
+$$
+
+where $L_S$ is the eigen-factor of the sub-block. It keeps the covariance
+between the selected factors and does not count the covariance between the
+selection and the factors outside it, which no slice of $L^{\top} B^{\top}$
+can express.
+
 Risk is the standard deviation $\sigma(x) = \sqrt{x^{\top} \Sigma x}$ in the
 units of the risk model, so an annual covariance gives an annual volatility.
 Predicted beta against the benchmark is
@@ -73,6 +90,15 @@ quadrature, $\sigma^2 = factor\_risk^2 + specific\_risk^2$, not linearly. A
 contributions, with assets that do not carry the attribute collected under
 `UNASSIGNED`; it is the group's Euler
 contribution and sums with the other groups of the same attribute to $\sigma$.
+
+A **factor group** is reported two ways. Its stand-alone risk is
+$\sqrt{y_g^{\top} F_{gg} y_g}$, the risk of the group's factors alone with
+$y_g$ the portfolio's exposures to them; it is not additive, because a
+group measured alone drops the covariance between it and the other factors.
+Its Euler contribution is the sum of its factors' `by_factor` values. Groups
+are disjoint, so the Euler contributions of the named groups plus the
+ungrouped factors' contributions plus the specific contribution sum to
+`total_risk`.
 
 Every number is computed in numpy from the final weights, in factor form, by
 `risk_report`; it does not depend on solver internals, so the same function
@@ -124,7 +150,10 @@ present.
 A term compiles to `aversion * cp.sum_squares(risk_parts(x, measure))`; the
 measure picks the block, so `total` is the factor block and the specific block
 stacked, and the sum of a `factor` term and a `specific` term with the same
-aversion equals one `total` term.
+aversion equals one `total` term. A weighted factor and specific objective is
+those two terms with their own aversions,
+`a * RiskTerm(measure="factor") + b * RiskTerm(measure="specific")`; no
+factor selection is offered on an objective term.
 
 ## Constraints
 
@@ -241,20 +270,44 @@ it.
 
 ### `RiskCap`
 
-Fields: `measure`, `active`, `limit` (strictly positive).
+Fields: `measure`, `active`, `limit` (strictly positive), `factors`, `weights`.
 
 $$
-\lVert \operatorname{parts}_t(x) \rVert_2 \le c
-\quad \Longleftrightarrow \quad
-x^{\top} \Sigma_t x \le c^2,
+\sqrt{a \, \lVert L_S^{\top} B_S^{\top} x \rVert_2^2 + b \, \lVert \sqrt{d} \circ x \rVert_2^2} \le c,
 $$
 
-and with `active=True` this is a tracking-error cap on $w - b$.
+where $S$ is the factor selection, every factor when `factors` is not given,
+and $a, b \ge 0$ are weights on variance:
 
-Convexity: second-order cone, convex, and an upper bound only. A floor, or an
-equality (a tracking-error target), is reverse-convex and is not offered.
+| Fields | $S$ | $(a, b)$ |
+|---|---|---|
+| neither `factors` nor `weights` | every factor | $(1, 1)$ for `total`, $(1, 0)$ for `factor`, $(0, 1)$ for `specific` |
+| `factors` and `measure="total"` | the selection | $(1, 1)$ |
+| `factors` and no `measure` | the selection | $(1, 0)$, because `measure` defaults to `factor` |
+| `weights` | every factor, or the selection when `factors` is also given | `weights["factor"]`, `weights["specific"]` |
+
+`factors` lists group names or factor ids of the risk model, and no factor may
+appear twice. The covariance of the selection is its principal sub-block
+$F_{SS}$, so a sub-block cap counts the covariance between the selected
+factors and does not count the covariance between them and the factors
+outside the selection; it is not a slice of the total factor risk. `weights`
+are on variance, the convention of `RiskTerm.aversion`, so
+`{"factor": 1, "specific": 0.25}` counts the specific risk at half its
+standard deviation, and a weighted cap uses `measure="total"`. With
+`active=True` the cap is a tracking-error cap on $w - b$.
+
+Convexity: second-order cone, convex, and an upper bound only. The left side is
+the 2-norm of the stacked blocks $\sqrt{a} L_S^{\top} B_S^{\top} x$ and
+$\sqrt{b} \sqrt{d} \circ x$, and $a, b \ge 0$ keep it a norm. A floor, or an
+inequality (a tracking-error target), is reverse-convex and is not offered.
+
+The equivalences follow: `weights={"factor": 1, "specific": 1}` is
+`measure="total"`, `weights={"factor": 1, "specific": 0}` is
+`measure="factor"`, and naming every factor in `factors` is `measure="factor"`.
 
 It compiles to one convex scalar row, `cp.norm(risk_parts(x, measure), 2)`
+without the new fields and otherwise
+`cp.norm(cp.hstack([sqrt(a) * factor_parts(x, factors), sqrt(b) * sqrt(d) * x]), 2)`,
 bounded above by `limit`; a problem containing one is not a QP, so OSQP refuses
 it and `solve` raises `SolverCapabilityError`.
 
@@ -431,7 +484,8 @@ their own violation at the same cost:
 | `Budget`, `AssetBounds`, `TradeBounds`, `GroupBounds` | weight, a fraction of NAV, per label |
 | `LinearBounds` | units of $a^{\top} w$ |
 | `Turnover` | two-way turnover, a fraction of NAV |
-| `RiskCap`, `GroupRiskCap` | risk (standard deviation), not variance |
+| `GroupRiskCap` | risk (standard deviation), not variance |
+| `RiskCap` | risk (standard deviation) of the capped measure: the selected factors, or the weighted risk |
 | `BetaBounds` | beta |
 | `FactorExposureBounds` | factor exposure |
 | a registered type | the unit of the row's expression |
@@ -626,7 +680,9 @@ objective; a binding upper bound has `dual <= 0`, because raising it saves
 objective; an equality label takes either sign; and a label that is not binding
 has a dual of about zero. The unit is objective units per unit of the row's
 bound: with the default risk objective, variance per unit of weight for a weight
-bound, and variance per unit of risk for a risk cap.
+bound, and variance per unit of risk for a risk cap; a cap on a factor selection or
+on a weighted risk keeps that unit for the capped risk itself, the sub-block or
+weighted standard deviation.
 
 The dual is a derivative only where the optimal value is differentiable in the
 bound. At a degenerate point, such as a row binding with a zero multiplier or

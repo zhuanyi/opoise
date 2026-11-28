@@ -24,6 +24,7 @@ from .constraints import (
     GroupRiskCap,
     GroupRiskShareCap,
     LinearBounds,
+    RiskCap,
     TradeBounds,
 )
 from .objectives import OBJECTIVES, ObjectiveTerm
@@ -132,6 +133,12 @@ class FactorRiskModel(BaseModel):
         F, shape (n_factors, n_factors), symmetric and positive semidefinite.
     specific_variance : list of float
         d, one non-negative value per asset.
+    factor_groups : dict of str to list of str
+        Named groups of factor ids, empty by default. Groups are disjoint,
+        non-empty, have non-empty names that are not factor ids of the model
+        and name only factors of the model. A group is a shortcut for its
+        factors in a risk cap selection and a reporting unit of the risk
+        report; the dict order is the report order.
 
     Raises
     ------
@@ -141,7 +148,15 @@ class FactorRiskModel(BaseModel):
         {n} values"), a negative specific variance ("specific_variance must be
         >= 0"), an asymmetric factor covariance ("factor_covariance is not
         symmetric") or an indefinite one ("factor_covariance is not positive
-        semidefinite (min eigenvalue ...)").
+        semidefinite (min eigenvalue ...)"), or on factor groups: an empty
+        name ("factor_groups: a group name must not be empty"), a name equal
+        to a factor id ("factor_groups: group '<name>' has the name of a
+        factor"), an empty group ("factor_groups: group '<name>' is empty"),
+        a member that is not a factor ("factor_groups: group '<name>': unknown
+        factor '<id>'"), a repeated member ("factor_groups: group '<name>':
+        duplicate factor '<id>'"), a factor in two groups ("factor_groups:
+        factor '<id>' is in groups '<a>' and '<b>'") or a group value that is
+        not a list of strings ("Input should be a valid list").
     """
 
     model_config = _CONFIG
@@ -151,6 +166,7 @@ class FactorRiskModel(BaseModel):
     exposures: list[list[float]]
     factor_covariance: list[list[float]]
     specific_variance: list[float]
+    factor_groups: dict[str, list[str]] = Field(default={}, exclude_if=lambda value: not value)
 
     @model_validator(mode="after")
     def _validate(self) -> FactorRiskModel:
@@ -179,7 +195,71 @@ class FactorRiskModel(BaseModel):
                 "factor_covariance is not positive semidefinite "
                 f"(min eigenvalue {float(eigenvalues.min()):.3g})"
             )
+        if self.factor_groups:
+            known = set(self.factor_ids)
+            owner: dict[str, str] = {}
+            for group, members in self.factor_groups.items():
+                if not group:
+                    raise ValueError("factor_groups: a group name must not be empty")
+                if group in known:
+                    raise ValueError(f"factor_groups: group '{group}' has the name of a factor")
+                if not members:
+                    raise ValueError(f"factor_groups: group '{group}' is empty")
+                for factor_id in members:
+                    if factor_id not in known:
+                        raise ValueError(f"factor_groups: group '{group}': unknown factor '{factor_id}'")
+                    if factor_id in owner:
+                        if owner[factor_id] == group:
+                            raise ValueError(
+                                f"factor_groups: group '{group}': duplicate factor '{factor_id}'"
+                            )
+                        raise ValueError(
+                            f"factor_groups: factor '{factor_id}' is in groups"
+                            f" '{owner[factor_id]}' and '{group}'"
+                        )
+                    owner[factor_id] = group
         return self
+
+    def select_factors(self, entries: list[str]) -> list[int]:
+        """Return the factor positions a list of group names and factor ids selects.
+
+        An entry is a group name, which expands to every member of the group, or
+        a factor id of the model. Groups are disjoint, so a selection is a set
+        of factors and its positions are sorted, which makes the order of the
+        entries irrelevant to the compiled sub-block.
+
+        Parameters
+        ----------
+        entries : list of str
+            Group names and factor ids, in any order.
+
+        Returns
+        -------
+        list of int
+            Sorted positions in factor_ids order of the selected factors.
+
+        Raises
+        ------
+        ValueError
+            If an entry names neither a group nor a factor ("unknown factor or
+            factor group '<entry>'"), or a factor is selected twice, through a
+            repeated entry, a group and one of its members, or a repeated id
+            ("factor '<id>' is selected twice").
+        """
+        position = {factor_id: index for index, factor_id in enumerate(self.factor_ids)}
+        chosen: set[int] = set()
+        for entry in entries:
+            if entry in self.factor_groups:
+                members = self.factor_groups[entry]
+            elif entry in position:
+                members = [entry]
+            else:
+                raise ValueError(f"unknown factor or factor group '{entry}'")
+            for factor_id in members:
+                if position[factor_id] in chosen:
+                    raise ValueError(f"factor '{factor_id}' is selected twice")
+                chosen.add(position[factor_id])
+        return sorted(chosen)
 
     @classmethod
     def from_arrays(
@@ -364,9 +444,13 @@ class Problem(BaseModel):
         on any asset"), unknown group or factor labels ("...: unknown group
         '<g>'", "...: unknown factor '<f>'"), a share-of-risk cap next to a
         soft constraint ("share-of-risk caps cannot be combined with soft or
-        prioritised constraints (constraint '<name>')") and a constraint named
-        post_trade_fixed while settings.post_trade is set ("constraint name
-        'post_trade_fixed' is reserved for the post-trade filter").
+        prioritised constraints (constraint '<name>')"), a risk cap whose
+        factor selection names an unknown group or factor or selects one twice
+        ("constraint '<name>': unknown factor or factor group '<entry>'",
+        "constraint '<name>': factor '<id>' is selected twice") and a
+        constraint named post_trade_fixed while settings.post_trade is set
+        ("constraint name 'post_trade_fixed' is reserved for the post-trade
+        filter").
     """
 
     model_config = _CONFIG
@@ -456,6 +540,11 @@ class Problem(BaseModel):
                 for label in keys:
                     if label not in labels:
                         raise ValueError(f"constraint '{constraint.name}': unknown group '{label}'")
+            if isinstance(constraint, RiskCap) and constraint.factors is not None:
+                try:
+                    self.risk_model.select_factors(constraint.factors)
+                except ValueError as error:
+                    raise ValueError(f"constraint '{constraint.name}': {error}") from None
             if isinstance(constraint, FactorExposureBounds):
                 for factor_id in constraint.bounds:
                     if factor_id not in factor_ids:

@@ -76,7 +76,10 @@ def risk_report(
     -------
     RiskReport
         Total, factor and specific risk, exposures, Euler contributions by
-        factor, by asset and by group, and the specific contribution.
+        factor, by asset and by group, the stand-alone risk and Euler
+        contribution of every named factor group, and the specific
+        contribution. Both factor-group dicts are empty when the risk model
+        has no factor groups.
 
     Raises
     ------
@@ -133,6 +136,14 @@ def risk_report(
             label = asset.attributes.get(attribute, UNASSIGNED)
             labels[label] = labels.get(label, 0.0) + float(value)
         by_group[attribute] = labels
+    factor_group_risk: dict[str, float] = {}
+    by_factor_group: dict[str, float] = {}
+    for group in problem.risk_model.factor_groups:
+        positions = problem.risk_model.select_factors([group])
+        y_group = y[positions]
+        group_variance = float(y_group @ factor_covariance[np.ix_(positions, positions)] @ y_group)
+        factor_group_risk[group] = float(np.sqrt(max(group_variance, 0.0)))
+        by_factor_group[group] = float(np.sum(by_factor_values[positions]))
     return RiskReport(
         total_risk=total_risk,
         factor_risk=float(np.sqrt(max(factor_variance, 0.0))),
@@ -142,6 +153,8 @@ def risk_report(
         specific_contribution=float(specific_contribution),
         by_asset=by_asset,
         by_group=by_group,
+        factor_group_risk=factor_group_risk,
+        by_factor_group=by_factor_group,
     )
 
 

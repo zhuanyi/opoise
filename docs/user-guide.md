@@ -396,6 +396,55 @@ print(result.status, round(result.diagnostics.active.total_risk, 6))
 factor or specific risk. Caps are upper bounds only, because a floor on risk is
 not convex.
 
+A risk model may name **factor groups**: disjoint non-empty sets of its factors,
+whose names are not factor ids. A cap then takes `factors`, a list of group
+names or factor ids, and measures the risk of that selection with its own
+covariance block. The covariance between the selected factors counts, the
+covariance between the selection and the other factors does not, so the cap is
+not a slice of the total factor risk. Without `measure` a cap with `factors`
+means `measure="factor"`; `measure="total"` adds the specific risk of the
+weights. A cap also takes `weights` on variance, `{"factor": a, "specific": b}`
+with both keys required and non-negative, and then measures
+`sqrt(a * factor variance + b * specific variance)` over all factors, or over
+the selection when `factors` is also given.
+
+```python
+from opoise import AssetBounds, Budget, FactorRiskModel, Problem, RiskCap, RiskTerm, solve, synthetic_data
+
+data = synthetic_data()
+risk_model = FactorRiskModel(**data.risk_model.model_dump(),
+                             factor_groups={"market": ["MARKET"], "style": ["STYLE1", "STYLE2"]})
+problem = Problem(universe=data.universe, risk_model=risk_model, benchmark=data.benchmark,
+                  objective=[RiskTerm(aversion=1.0)],
+                  constraints=[Budget(name="budget"), AssetBounds(name="long_only", lower=0.0),
+                               RiskCap(name="te_style", factors=["style"], active=True, limit=0.003),
+                               RiskCap(name="wte", active=True, weights={"factor": 1.0, "specific": 0.25},
+                                      limit=0.02)])
+result = solve(problem)
+print(result.status)
+for label in ("te_style", "wte"):
+    print(label, round(next(row.value for row in result.diagnostics.constraints if row.row == label), 6))
+print({group: round(value, 6) for group, value in result.diagnostics.active.factor_group_risk.items()})
+```
+
+```
+optimal
+te_style 0.000871
+wte 0.02
+{'market': 0.010007, 'style': 0.000871}
+```
+
+The weighted cap is the binding one here; the style tracking-error cap has room
+to spare, and `diagnostics.active.factor_group_risk` reports the stand-alone
+risk of each named group. Its companion `by_factor_group` holds each group's
+Euler contribution to the total risk; groups are disjoint, so those add up with
+the ungrouped factors' contributions and the specific contribution. A weighted
+factor and specific objective is two terms, `RiskTerm(measure="factor",
+aversion=a)` plus `RiskTerm(measure="specific", aversion=b)`.
+
+A file that uses `factor_groups`, `factors` or `weights` needs version 0.5.0 or
+later to load; a file that does not use them keeps the current format.
+
 ### Factor exposure bounds (`FactorExposureBounds`)
 
 ```python

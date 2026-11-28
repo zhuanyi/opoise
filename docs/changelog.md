@@ -6,6 +6,19 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-11-28
+
+### Added
+
+- Factor groups: `FactorRiskModel.factor_groups` names disjoint groups of
+  factors. `RiskCap(factors=[...])` caps the risk of the selected groups or
+  factors with their own covariance block; `RiskCap(weights={"factor": a,
+  "specific": b})` caps `sqrt(a * factor variance + b * specific variance)`.
+  Both are second-order cones and work with duals, soft constraints, priorities
+  and the post-trade filter. The risk report adds each group's stand-alone
+  risk (`factor_group_risk`) and Euler contribution (`by_factor_group`). Files
+  and results that do not use these fields are unchanged.
+
 ## [0.4.0] - 2026-11-28
 
 ### Added
