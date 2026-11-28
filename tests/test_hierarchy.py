@@ -169,8 +169,9 @@ def test_h6_soft_and_priority_together():
     # The reported objective and the values recomputed from the weights agree to
     # machine precision on a certified solve but differ by the solver's remaining
     # duality gap for the L1 epigraph otherwise (2e-16 on aarch64, 3.4e-8 on
-    # x86_64 at TIGHT), so bound it by the solver's accuracy, not by 1e-8.
-    assert abs(result.objective_value - float(w @ SIGMA @ w) - result.diagnostics.penalty) <= 1e-6
+    # x86_64 at TIGHT), so bound it by the solver's accuracy: 1e-7 is about 3x
+    # the 3.4e-8 measured on x86_64.
+    assert abs(result.objective_value - float(w @ SIGMA @ w) - result.diagnostics.penalty) <= 1e-7
     assert result.hierarchy.levels[1].minimum == pytest.approx(0.1175970719, abs=1e-5)
     assert "te" in result.diagnostics.relaxed and "turnover" in result.diagnostics.relaxed
 
