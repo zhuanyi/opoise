@@ -523,6 +523,81 @@ carries the levels reached so far and no `violation`.
 Convexity: each level problem and the final problem are convex of the same class
 as the hard problem plus linear caps.
 
+## Minimum trade size
+
+An optimal solve can leave trades too small to execute. The filter runs after
+the solve: with optimal weights $w^*$, initial holdings $w_0$ and trades
+$t^* = w^* - w_0$, and a threshold $m > 0$, the small trades are the fixed set
+
+$$
+F = \{\, i : |t^*_i| < m \,\},
+$$
+
+and every fixed asset is held at its initial holding, $w_i = w_{0,i}$. Let $C$
+be the set of weights that satisfy every hard row and $C_P$ the same with the
+prioritised rows, relaxed level by level when needed, and let
+$f(w) = \sum_t a_t \| \text{parts}_t(x_t) \|^2 + \sum_{r \text{ soft}} P_r(w)$
+be the objective with its soft penalties. A re-solve can leave another trade
+below $m$; the fixed set then grows and the solve repeats, as the pass rule
+below says.
+
+### Drop
+
+The small trades go to zero and every other weight stays at the optimum:
+
+$$
+w^d_i = \begin{cases} w_{0,i} & i \in F \\ w^*_i & i \notin F \end{cases}
+$$
+
+The budget gap is $g = \sum_i (w^d_i - w^*_i) = -\sum_{i \in F} t^*_i$, and
+every row is measured at $w^d$: the breaches the removal causes are accepted
+and reported, never repaired.
+
+### Nearest
+
+The portfolio closest to the optimum that satisfies the constraints with the
+fixed trades at zero:
+
+$$
+w^n = \arg\min_w \; \| w - w^* \|_2^2
+\quad \text{s.t.} \quad w \in C_P, \;\; w_i = w_{0,i} \;\; (i \in F).
+$$
+
+Soft rows are not enforced in this projection: their penalty is in objective
+units and a weight distance has no exchange rate with it, so they are measured
+at the result like every other row. The squared distance is strictly convex, so
+the projection is unique and does not depend on the solver.
+
+### Resolve
+
+The original problem with the fixed trades at zero:
+
+$$
+w^r = \arg\min_w \; f(w)
+\quad \text{s.t.} \quad w \in C_P, \;\; w_i = w_{0,i} \;\; (i \in F).
+$$
+
+### Passes
+
+"Nearest" and "resolve" solve, then fix every remaining trade below the
+threshold and solve again, until no free trade is small or the pass limit
+runs out:
+
+$$
+F \leftarrow F \cup \{\, i \notin F : |w_i - w_{0,i}| < m \,\}.
+$$
+
+Convexity: the fixed trades are affine equalities; nearest minimises a convex
+quadratic; resolve keeps the class of the problem. The filter is a heuristic
+for a non-convex problem.
+
+With the same fixed set on one pass, the resolve objective is no worse than the
+nearest one, $f(w^r) \le f(w^n)$, and the nearest portfolio is no farther from
+the optimum, $\| w^n - w^* \| \le \| w^r - w^* \|$. Without initial
+holdings $w_0 = 0$, so $t = w$ and the filter is a minimum position size: the
+small positions are closed (and, in `nearest` and `resolve`, the rest are
+re-sized).
+
 ## Duals
 
 Every row label of a solved problem, except a share-of-risk row, reports a

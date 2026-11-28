@@ -32,7 +32,7 @@ from .errors import (
     SolverNotAvailableError,
     WorkspaceFormatError,
 )
-from .models import Asset, FactorRiskModel, Problem, SolverSettings, Universe
+from .models import Asset, FactorRiskModel, PostTrade, Problem, SolverSettings, Universe
 from .objectives import (
     ObjectiveBase,
     ObjectiveTerm,
@@ -49,6 +49,8 @@ from .result import (
     HierarchyReport,
     InfeasibilityReport,
     LevelReport,
+    PostTradeAsset,
+    PostTradeReport,
     Result,
     RiskReport,
     ScaReport,
@@ -62,7 +64,7 @@ from .workspace import (
     save_workspace,
 )
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 _LAZY = {"solve": "optimize", "compile_problem": "compiler", "CompiledProblem": "compiler"}
 """Public names that need cvxpy, and the module that defines them."""
@@ -122,6 +124,9 @@ __all__ = [
     "ObjectiveBase",
     "ObjectiveTerm",
     "OpoiseError",
+    "PostTrade",
+    "PostTradeAsset",
+    "PostTradeReport",
     "Problem",
     "Result",
     "RiskCap",

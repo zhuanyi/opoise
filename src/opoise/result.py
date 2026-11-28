@@ -283,6 +283,146 @@ class HierarchyReport(BaseModel):
     levels: list[LevelReport]
 
 
+class PostTradeAsset(BaseModel):
+    """One universe asset in the report of a minimum-trade filter.
+
+    Attributes
+    ----------
+    asset : str
+        Asset id, in universe order across the report.
+    initial : float
+        Initial holding w0, a fraction of NAV; 0 when not declared.
+    original_weight : float
+        Weight of the unfiltered optimum, w*.
+    weight : float or None
+        Weight after the filter, or None when the filter returned no
+        portfolio.
+    original_trade : float
+        Trade of the unfiltered optimum, w* - w0.
+    trade : float or None
+        Trade after the filter, w - w0; exactly 0.0 for an asset held at its
+        initial holding, or None when the filter returned no portfolio.
+    fixed : bool
+        True when the filter held the asset at its initial holding.
+    """
+
+    model_config = _CONFIG
+
+    asset: str
+    initial: float
+    original_weight: float
+    weight: float | None
+    original_trade: float
+    trade: float | None
+    fixed: bool
+
+
+class PostTradeReport(BaseModel):
+    """Outcome of the minimum-trade filter, next to the unfiltered optimum.
+
+    The main fields of the Result stay those of the solve without the filter;
+    this report carries the filtered portfolio, every measurement of it and
+    what the filter did.
+
+    Attributes
+    ----------
+    mode : {"drop", "nearest", "resolve"}
+        Mode of the filter that produced the report.
+    min_trade : float
+        Smallest trade the filter keeps, a fraction of NAV.
+    status : Status
+        Status of the portfolio the report carries. For "drop" it is the
+        original status; for "nearest" and "resolve" it is the status of the
+        solve whose portfolio is returned, and the status of the failing solve
+        when there is no portfolio.
+    message : str
+        Contract text describing what the filter did or why it stopped.
+    passes : int
+        Solves attempted: the number of "nearest" or "resolve" passes, 0 for
+        "drop" and when no trade was small; a failed pass counts.
+    converged : bool
+        True when no free trade is below min_trade, and for "drop" or when no
+        trade was small; False when max_iter passes left small trades, a
+        later pass failed, or when the first pass returned no portfolio.
+    weights : dict of str to float or None
+        Filtered portfolio in universe order, or None when the filter returned
+        no portfolio.
+    trades : dict of str to float or None
+        Filtered trades against the initial holdings, or None.
+    diagnostics : Diagnostics or None
+        The original problem's risk report, beta, turnover, row reports and
+        binding and violated labels measured at the filtered weights; for
+        "resolve" the rows carry the duals of the last solve. None when the
+        filter returned no portfolio.
+    assets : list of PostTradeAsset
+        One entry per universe asset, in universe order.
+    fixed : list of str
+        Assets the filter held at their initial holding, in universe order.
+    dropped : list of str
+        Fixed assets whose original trade is not exactly zero, in universe
+        order; near-zero solver residue appears here with its tiny original
+        trade.
+    small_trades : list of str
+        Free assets still trading less than min_trade, in universe order;
+        empty when the filter converged.
+    violated : list of str
+        Row labels violated at the filtered weights, in row order.
+    budget_gap : float or None
+        Sum of the filtered weights minus the sum of the optimum's weights.
+    turnover_dropped : float
+        Sum of the absolute original trades of the fixed assets.
+    turnover_before : float
+        Two-way turnover of the unfiltered optimum.
+    turnover_after : float or None
+        Two-way turnover of the filtered portfolio.
+    distance : float or None
+        L2 distance between the filtered and the original weights.
+    objective_before : float
+        Objective value of the unfiltered optimum.
+    objective_after : float or None
+        The original objective (risk terms plus soft penalties) at the
+        filtered weights.
+    solve_seconds : float
+        Sum of the solve seconds of the filter's own solves; 0.0 without one.
+    infeasibility : InfeasibilityReport or None
+        Conflict set of the failing solve that left no portfolio.
+    hierarchy : HierarchyReport or None
+        Hierarchy report of the solve whose portfolio is returned, or of the
+        failing one.
+    sca : ScaReport or None
+        Sequential-approximation report of the solve whose portfolio is
+        returned, or of the failing one.
+    """
+
+    model_config = _CONFIG
+
+    mode: Literal["drop", "nearest", "resolve"]
+    min_trade: float
+    status: Status
+    message: str
+    passes: int
+    converged: bool
+    weights: dict[str, float] | None
+    trades: dict[str, float] | None
+    diagnostics: Diagnostics | None
+    assets: list[PostTradeAsset]
+    fixed: list[str]
+    dropped: list[str]
+    small_trades: list[str]
+    violated: list[str]
+    budget_gap: float | None
+    turnover_dropped: float
+    turnover_before: float
+    turnover_after: float | None
+    distance: float | None
+    objective_before: float
+    objective_after: float | None
+    solve_seconds: float
+    infeasibility: InfeasibilityReport | None = None
+    hierarchy: HierarchyReport | None = None
+    sca: ScaReport | None = None
+
+
 Status = Literal["optimal", "optimal_inaccurate", "infeasible", "unbounded", "error"]
 """Solver outcome of a solve: only optimal and optimal_inaccurate carry a portfolio."""
 
@@ -324,6 +464,10 @@ class Result(BaseModel):
     hierarchy : HierarchyReport or None
         Priority-level report when the problem has a prioritised constraint,
         otherwise None.
+    post_trade : PostTradeReport or None
+        Report of the minimum-trade filter when settings.post_trade is set and
+        the solve returned a portfolio, otherwise None. The fields above stay
+        those of the unfiltered optimum.
     message : str
         Empty when the problem was solved as stated; the relaxation summary when
         the priority hierarchy relaxed levels; otherwise an explanation of a
@@ -342,4 +486,5 @@ class Result(BaseModel):
     infeasibility: InfeasibilityReport | None = None
     sca: ScaReport | None = None
     hierarchy: HierarchyReport | None = None
+    post_trade: PostTradeReport | None = None
     message: str = ""

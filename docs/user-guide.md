@@ -643,6 +643,110 @@ The solve costs the levels plus two solver calls (`hierarchy.solves`). If the
 hard constraints are infeasible on their own, no relaxation can help: the
 status is `infeasible` and the conflict set names hard constraints only.
 
+## Minimum trade size
+
+An optimizer can leave trades too small to execute. A post-trade specification
+removes every trade smaller than `min_trade` (a fraction of NAV) after the
+solve and reports the filtered portfolio next to the optimum. Three modes:
+
+- `drop` sets the small trades to zero and keeps every other weight. The other
+  trades stay exactly at the optimum, so constraint breaches and a budget gap
+  are possible; both are measured and reported, never hidden.
+- `nearest` moves the remaining trades as little as possible, in the
+  least-squares sense, to satisfy the constraints again with the small trades
+  held at zero. The squared distance has a unique minimum, so the filtered
+  portfolio does not depend on the solver.
+- `resolve` solves the problem again with the small trades held at zero, so the
+  remaining trades follow the original objective. It moves more than
+  `nearest` but reaches the best objective of the three.
+
+A re-solve can shrink another trade below the threshold; `nearest` and
+`resolve` then hold that trade at zero as well and repeat, up to `max_iter`
+passes (default 10). Without initial holdings every trade is a weight, so the
+filter becomes a minimum position size.
+
+```python
+from opoise import Budget, PostTrade, Problem, RiskCap, RiskTerm, SolverSettings, solve, synthetic_data
+
+data = synthetic_data()
+settings = SolverSettings(post_trade=PostTrade(min_trade=0.01, mode="resolve"))
+problem = Problem(
+    universe=data.universe,
+    risk_model=data.risk_model,
+    benchmark=data.benchmark,
+    objective=[RiskTerm(aversion=1.0)],
+    constraints=[Budget(name="budget"), RiskCap(name="te", active=True, limit=0.05)],
+    initial_holdings=dict(data.benchmark),
+    settings=settings,
+)
+result = solve(problem)
+print(result.post_trade.dropped)
+print(round(result.post_trade.budget_gap, 12))
+print(result.post_trade.violated)
+print(round(result.post_trade.objective_before, 10), round(result.post_trade.objective_after, 10))
+```
+
+Reading the report:
+
+- The main fields of the result (`status`, `weights`, `trades`,
+  `objective_value`, `diagnostics`) stay those of the unfiltered optimum;
+  `result.post_trade.weights` is the tradeable portfolio and
+  `result.post_trade.assets` lines up every universe asset with its initial
+  holding, original weight, filtered weight and both trades.
+- `passes` counts the solves of `nearest` and `resolve` (a failed pass counts)
+  and is 0 for `drop` and when no trade was small; `converged` says whether
+  every remaining trade reaches `min_trade`, and `small_trades` names the ones
+  that do not when `max_iter` runs out.
+- `status` is the original status for `drop`. For `nearest` and `resolve` it
+  is the status of the pass the report carries: a pass that fails on its first
+  attempt gives that solve's status and no portfolio (`weights`,
+  `diagnostics` and `objective_after` are `None`), while a pass that fails
+  later keeps the previous pass, its weights and its remaining `small_trades`,
+  with `converged` false.
+- `fixed` lists the assets held at their initial holding and `dropped` those
+  among them whose original trade was not exactly zero, solver residue
+  included; `turnover_dropped` is the turnover those assets carried.
+- `budget_gap` is the change in the sum of the weights, `distance` the L2
+  distance to the optimum and `turnover_after` the two-way turnover of the
+  filtered portfolio; `objective_before` and `objective_after` are the
+  original objective at the optimum and at the filtered weights.
+- `violated` lists every row the filtered portfolio breaks, in row order, and
+  `diagnostics` measures every row at the filtered weights, soft and priority
+  rows included. For `drop` these are the breaches the removal caused; for
+  `nearest` they include any soft row the projection did not enforce (a weight
+  distance and an objective penalty have no common unit, so soft rows are
+  measured, not imposed); `resolve` re-solves with them penalised as before.
+
+Only `resolve` reports duals, because only it re-solves the objective: they
+are the sensitivities of the fixed-trade problem, so the fixed trades take part
+in them. `drop` and `nearest` leave every `dual` at `None`, and a
+share-of-risk row has no dual in any mode. The filter needs the constraint name
+`post_trade_fixed` for itself, so a problem cannot use that name while
+`post_trade` is set.
+
+`apply_post_trade(problem, result, spec=None)` applies a filter to an existing
+result, so the modes can be compared on one solve:
+
+```python
+from opoise import Budget, PostTrade, Problem, RiskTerm, solve, synthetic_data
+from opoise.post_trade import apply_post_trade
+
+data = synthetic_data()
+problem = Problem(universe=data.universe, risk_model=data.risk_model, benchmark=data.benchmark,
+                  objective=[RiskTerm(aversion=1.0)],
+                  constraints=[Budget(name="budget")], initial_holdings=dict(data.benchmark))
+result = solve(problem)
+for mode in ("drop", "nearest", "resolve"):
+    filtered = apply_post_trade(problem, result, PostTrade(min_trade=0.01, mode=mode))
+    print(mode, round(filtered.post_trade.objective_after, 9), filtered.post_trade.violated)
+```
+
+A trade pinned by another constraint at exactly `min_trade` can come back a
+hair below it and be removed, which can make `nearest` or `resolve`
+infeasible (for example a trade lower bound equal to `min_trade`); set
+`min_trade` a little below such a bound. The comparison is strict, with no
+tolerance of its own.
+
 ## Extending Opoise
 
 The engine has no knowledge of where its data comes from or how a file is

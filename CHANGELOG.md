@@ -6,6 +6,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-11-28
+
+### Added
+
+- Minimum trade size: the solver setting `post_trade` (`PostTrade(min_trade, mode, max_iter)`) removes trades smaller than `min_trade` after the solve. `drop` sets them to zero and reports any constraint breach and budget gap; `nearest` moves the remaining trades as little as possible (least squares) to satisfy the constraints again; `resolve` solves the problem again with the small trades held at zero. `Result.post_trade` (`PostTradeReport`, `PostTradeAsset`) reports the filtered portfolio next to the optimum, the dropped trades and their turnover, every constraint row, and the objective before and after; the optimum stays in the result's main fields.
+
 ## [0.3.0] - 2026-11-28
 
 ### Added

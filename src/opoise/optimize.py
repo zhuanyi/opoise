@@ -256,6 +256,12 @@ def solve(problem: Problem) -> Result:
     last solve is. Any other outcome of the first solve is returned as it is,
     with a HierarchyReport that says nothing was relaxed.
 
+    With settings.post_trade set, the result also carries a PostTradeReport:
+    the solve runs as stated first, then opoise.post_trade removes the trades
+    smaller than min_trade and measures the filtered portfolio. The status,
+    weights and diagnostics of the result stay those of the unfiltered
+    optimum; the filtered portfolio is in post_trade.weights.
+
     Examples
     --------
     >>> from opoise import Budget, Problem, RiskTerm, solve, synthetic_data
@@ -272,6 +278,15 @@ def solve(problem: Problem) -> Result:
         raise SolverNotAvailableError(
             f"solver {settings.solver} is not installed (installed: {sorted(installed)})"
         )
+    spec = settings.post_trade
+    if spec is not None:
+        from .post_trade import apply_post_trade
+
+        core = problem.model_copy(
+            update={"settings": settings.model_copy(update={"post_trade": None})}
+        )
+        # shortcut: model_copy skips re-validation; only post_trade changed
+        return apply_post_trade(problem, solve(core), spec)
     if any(constraint.requires_sca for constraint in problem.constraints):
         from .sca import solve_sca
 

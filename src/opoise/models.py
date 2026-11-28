@@ -234,6 +234,48 @@ class FactorRiskModel(BaseModel):
         )
 
 
+class PostTrade(BaseModel):
+    """Post-solve filter that removes trades smaller than a minimum size.
+
+    The filter runs on the weights an optimal solve returned. A trade is the
+    weight change against the initial holdings, w - w0, so without initial
+    holdings it acts on the positions themselves.
+
+    Attributes
+    ----------
+    min_trade : float
+        Minimum size of a trade, a fraction of NAV; a trade whose absolute
+        value is below it counts as small. Must be positive.
+    mode : {"drop", "nearest", "resolve"}
+        What happens to the small trades. "drop" sets each of them to zero and
+        keeps every other weight, so constraint breaches and a budget gap are
+        possible and reported. "nearest" moves the remaining trades as little
+        as possible in the least-squares sense to satisfy the constraints
+        again. "resolve" solves the problem again with the small trades held at
+        zero, so the remaining trades follow the original objective.
+    max_iter : int
+        Maximum number of solves of "nearest" and "resolve"; a re-solve can
+        shrink another trade below min_trade, which is then held at zero on the
+        next pass. Must be an integer of at least 1. Ignored by "drop".
+
+    Raises
+    ------
+    pydantic.ValidationError
+        If min_trade is not positive ("Input should be greater than 0") or not
+        finite ("Input should be a finite number"), if mode is not one of the
+        three names ("Input should be 'drop', 'nearest' or 'resolve'"), if
+        max_iter is not a strict integer of at least 1 ("Input should be a
+        valid integer", "Input should be greater than or equal to 1"), or if
+        an unknown key is given ("Extra inputs are not permitted").
+    """
+
+    model_config = _CONFIG
+
+    min_trade: float = Field(gt=0)
+    mode: Literal["drop", "nearest", "resolve"]
+    max_iter: int = Field(default=10, ge=1, strict=True)
+
+
 class SolverSettings(BaseModel):
     """Solver choice and tolerances.
 
@@ -263,6 +305,11 @@ class SolverSettings(BaseModel):
         Tolerance of the priority levels: a level's total violation may exceed
         its optimum by hierarchy_tol * max(1, optimum) once the levels below it
         are solved.
+    post_trade : PostTrade or None
+        Optional filter that removes trades smaller than a minimum size after
+        the solve; None (the default) solves the problem as stated. The result
+        then also carries a PostTradeReport, and its main fields stay those of
+        the unfiltered optimum.
     """
 
     model_config = _CONFIG
@@ -275,6 +322,7 @@ class SolverSettings(BaseModel):
     sca_max_iterations: int = Field(default=50, ge=1)
     sca_tol: float = Field(default=1e-6, gt=0)
     hierarchy_tol: float = Field(default=1e-6, gt=0)
+    post_trade: PostTrade | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class Problem(BaseModel):
@@ -314,9 +362,11 @@ class Problem(BaseModel):
         constraint names ("duplicate constraint name '<name>'"), an attribute
         set on no asset ("constraint '<name>': attribute '<attr>' is not set
         on any asset"), unknown group or factor labels ("...: unknown group
-        '<g>'", "...: unknown factor '<f>'") and a share-of-risk cap next to
-        a soft constraint ("share-of-risk caps cannot be combined with soft or
-        prioritised constraints (constraint '<name>')").
+        '<g>'", "...: unknown factor '<f>'"), a share-of-risk cap next to a
+        soft constraint ("share-of-risk caps cannot be combined with soft or
+        prioritised constraints (constraint '<name>')") and a constraint named
+        post_trade_fixed while settings.post_trade is set ("constraint name
+        'post_trade_fixed' is reserved for the post-trade filter").
     """
 
     model_config = _CONFIG
@@ -380,6 +430,10 @@ class Problem(BaseModel):
             if constraint.name in seen:
                 raise ValueError(f"duplicate constraint name '{constraint.name}'")
             seen.add(constraint.name)
+            if self.settings.post_trade is not None and constraint.name == "post_trade_fixed":
+                raise ValueError(
+                    "constraint name 'post_trade_fixed' is reserved for the post-trade filter"
+                )
             # shortcut: soft and priority rows are refused next to share-of-risk caps; revisit when a user needs both
             if has_share_cap and (constraint.soft is not None or constraint.priority is not None):
                 raise ValueError(
