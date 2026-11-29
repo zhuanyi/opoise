@@ -47,20 +47,20 @@ def test_every_constraint_and_objective_term_has_a_formulation_entry():
     from pydantic import BaseModel
     names = public_classes(constraints, BaseModel) + public_classes(objectives, BaseModel)
     names = [n for n in names if n not in ("Bounds", "ConstraintBase", "ObjectiveBase")]
-    assert {"Budget", "GroupRiskShareCap", "RiskTerm", "GroupRiskCap"} <= set(names) and len(names) == 12
+    assert {"Budget", "GroupRiskShareCap", "RiskTerm", "GroupRiskCap"} <= set(names) and len(names) == 15
     body = text("formulation.md")
-    sections = re.split(r"^### ", body, flags=re.M)[1:]
+    sections = re.split(r"^### ", body, flags=re.MULTILINE)[1:]
     for n in names:
         sec = next((s for s in sections if s.startswith(f"`{n}`")), None)
         assert sec is not None, f"docs/formulation.md has no '### `{n}`' section"
-        assert re.search(r"\$\$.+\$\$", sec, flags=re.S), f"{n}: no display formula"
+        assert re.search(r"\$\$.+\$\$", sec, flags=re.DOTALL), f"{n}: no display formula"
         assert re.search(r"Convexity:", sec), f"{n}: no 'Convexity:' note"
 
 
 def test_changelog_follows_keep_a_changelog():
     t = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
     assert t.startswith("# Changelog") and "keepachangelog.com" in t and "## [Unreleased]" in t
-    assert re.search(r"^### Added", t, flags=re.M)
+    assert re.search(r"^### Added", t, flags=re.MULTILINE)
     assert "group_risk_share_cap" in t or "GroupRiskShareCap" in t
     assert (DOCS / "changelog.md").read_text(encoding="utf-8") == (ROOT / "CHANGELOG.md").read_text(encoding="utf-8"), (
         "docs/changelog.md must be a copy of CHANGELOG.md: edit the root file, then copy it to docs/"

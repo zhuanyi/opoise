@@ -13,6 +13,7 @@ from typing import Literal
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from .alpha import AlphaSignal
 from .constraints import (
     CONSTRAINTS,
     AssetBounds,
@@ -429,6 +430,8 @@ class Problem(BaseModel):
         Any of the constraint models; names must be unique.
     settings : SolverSettings
         Solver choice, options and tolerances.
+    alpha : AlphaSignal or None
+        Expected returns per asset; None without an alpha signal.
 
     Raises
     ------
@@ -450,7 +453,19 @@ class Problem(BaseModel):
         "constraint '<name>': factor '<id>' is selected twice") and a
         constraint named post_trade_fixed while settings.post_trade is set
         ("constraint name 'post_trade_fixed' is reserved for the post-trade
-        filter").
+        filter"). An alpha signal with an unknown asset id raises "alpha:
+        unknown asset '<id>'"; an alpha signal whose ids do not cover every
+        universe asset with ``missing="error"`` raises "alpha: missing assets:
+        ..."; and an objective term whose ``requires_alpha`` class variable is
+        true without ``problem.alpha`` raises "objective term <i> (<type>)
+        requires problem.alpha". An ``EpoTerm`` whose ``anchor`` is
+        ``"benchmark"`` without ``problem.benchmark`` raises "objective term
+        <i> (<type>) anchor 'benchmark' requires a benchmark"; an ``EpoTerm``
+        alongside an ``AlphaTerm`` in the same objective raises "objective
+        term <i> (epo) already contains the alpha; remove the alpha term". An
+        ``AlphaUncertaintyTerm`` with ``omega="signal"`` while
+        ``problem.alpha.uncertainty`` is ``None`` raises "objective term <i>
+        (<type>) omega 'signal' requires alpha.uncertainty".
     """
 
     model_config = _CONFIG
@@ -462,6 +477,7 @@ class Problem(BaseModel):
     objective: list[ObjectiveTerm] = Field(min_length=1)
     constraints: list[Constraint] = []
     settings: SolverSettings = SolverSettings()
+    alpha: AlphaSignal | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @field_validator("constraints", mode="before")
     @classmethod
@@ -504,9 +520,29 @@ class Problem(BaseModel):
             )
             if variance <= 0.0:
                 raise ValueError("benchmark: predicted variance is zero (empty, all-zero or riskless benchmark)")
+        if self.alpha is not None:
+            for asset_id in self.alpha.values:
+                if asset_id not in id_set:
+                    raise ValueError(f"alpha: unknown asset '{asset_id}'")
+            if self.alpha.missing == "error":
+                missing = [asset_id for asset_id in ids if asset_id not in self.alpha.values]
+                if missing:
+                    message = f"alpha: missing assets: {', '.join(missing[:5])}"
+                    if len(missing) > 5:
+                        message += f" (+{len(missing) - 5} more)"
+                    raise ValueError(message)
         for index, term in enumerate(self.objective):
             if getattr(term, "active", False) and self.benchmark is None:
                 raise ValueError(f"objective term {index} (active risk) requires a benchmark")
+            if getattr(term, "requires_alpha", False) and self.alpha is None:
+                raise ValueError(f"objective term {index} ({term.type}) requires problem.alpha")
+            if getattr(term, "anchor", "none") == "benchmark" and self.benchmark is None:
+                raise ValueError(f"objective term {index} ({term.type}) anchor 'benchmark' requires a benchmark")
+            if getattr(term, "omega", None) == "signal" and self.alpha is not None and self.alpha.uncertainty is None:
+                raise ValueError(f"objective term {index} ({term.type}) omega 'signal' requires alpha.uncertainty")
+        epo = [index for index, term in enumerate(self.objective) if term.type == "epo"]
+        if epo and any(term.type == "alpha" for term in self.objective):
+            raise ValueError(f"objective term {epo[0]} (epo) already contains the alpha; remove the alpha term")
         factor_ids = set(self.risk_model.factor_ids)
         seen: set[str] = set()
         has_share_cap = any(constraint.requires_sca for constraint in self.constraints)

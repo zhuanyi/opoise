@@ -36,6 +36,9 @@ class ObjectiveBase(BaseModel):
     category: ClassVar[Category]
     """The category the class registers under; set in every subclass."""
 
+    requires_alpha: ClassVar[bool] = False
+    """True for terms that read the problem's alpha signal; such a term needs problem.alpha."""
+
     def build(self, ctx: CompileContext) -> cp.Expression:
         """Build the term's expression for a compilation context.
 

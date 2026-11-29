@@ -146,6 +146,41 @@ class ConstraintRowReport(BaseModel):
     priority: int | None = None
 
 
+class AlphaReport(BaseModel):
+    """Expected return and uncertainty of a portfolio from the alpha signal.
+
+    The report carries the signal itself (not the scaled term values), so it
+    is the same whether or not an alpha term is in the objective. The
+    uncertainty penalty a robust term paid is kappa times uncertainty or
+    active_uncertainty for omega="signal".
+
+    Attributes
+    ----------
+    expected_return : float
+        s-transpose w, the expected return of the portfolio from the signal.
+    active_expected_return : float or None
+        s-transpose (w - b), the expected active return against the benchmark,
+        or None when the problem has no benchmark.
+    by_asset : dict of str to float
+        s_i w_i for each asset, in universe order; sums to expected_return.
+    uncertainty : float or None
+        2-norm of sd times w, where sd is the per-asset alpha standard error;
+        None when the signal has no uncertainty.
+    active_uncertainty : float or None
+        2-norm of sd times (w - b), the uncertainty of the active expected
+        return; None when the signal has no uncertainty or the problem has no
+        benchmark.
+    """
+
+    model_config = _CONFIG
+
+    expected_return: float
+    active_expected_return: float | None = None
+    by_asset: dict[str, float]
+    uncertainty: float | None = None
+    active_uncertainty: float | None = None
+
+
 class Diagnostics(BaseModel):
     """Everything measured on a solved portfolio besides its weights.
 
@@ -171,6 +206,9 @@ class Diagnostics(BaseModel):
     penalty : float
         Total penalty of the soft rows, the part of the objective value that is
         not risk.
+    alpha : AlphaReport or None
+        Expected return and uncertainty from the alpha signal, or None when
+        the problem has no alpha.
     """
 
     model_config = _CONFIG
@@ -183,6 +221,7 @@ class Diagnostics(BaseModel):
     binding: list[str]
     relaxed: list[str] = []
     penalty: float = 0.0
+    alpha: AlphaReport | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class InfeasibilityReport(BaseModel):

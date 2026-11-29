@@ -5,11 +5,21 @@ import sys
 import cvxpy as cp
 import numpy as np
 import pytest
+from helpers import BENCH, DATA, IDS, SIGMA, TIGHT, W_MV, B, D, problem, row, te, vec
 
-from opoise import (AssetBounds, Budget, Problem, RiskCap, RiskTerm, SolverCapabilityError,
-                              SolverNotAvailableError, SolverSettings, Universe,
-                              compile_problem, solve)
-from helpers import B, BENCH, D, DATA, IDS, SIGMA, TIGHT, W_MV, problem, row, te, vec
+from opoise import (
+    AssetBounds,
+    Budget,
+    Problem,
+    RiskCap,
+    RiskTerm,
+    SolverCapabilityError,
+    SolverNotAvailableError,
+    SolverSettings,
+    Universe,
+    compile_problem,
+    solve,
+)
 
 BUDGET = Budget(name="budget")
 

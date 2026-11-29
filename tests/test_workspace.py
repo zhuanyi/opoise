@@ -1,12 +1,27 @@
 import json
 
 import pytest
-
-from opoise import (AssetBounds, BetaBounds, Bounds, Budget, FactorExposureBounds, GroupBounds,
-                              GroupRiskCap, LinearBounds, NativeWorkspaceLoader, RiskCap, RiskTerm,
-                              SolverSettings, Turnover, WorkspaceFormatError, WorkspaceLoader,
-                              load_workspace, save_workspace)
 from helpers import IDS, problem
+
+from opoise import (
+    AssetBounds,
+    BetaBounds,
+    Bounds,
+    Budget,
+    FactorExposureBounds,
+    GroupBounds,
+    GroupRiskCap,
+    LinearBounds,
+    NativeWorkspaceLoader,
+    RiskCap,
+    RiskTerm,
+    SolverSettings,
+    Turnover,
+    WorkspaceFormatError,
+    WorkspaceLoader,
+    load_workspace,
+    save_workspace,
+)
 
 
 def full_problem():

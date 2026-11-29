@@ -8,12 +8,26 @@ test says a number is a probe value.
 import numpy as np
 import pytest
 import yaml
+from helpers import DATA, TIGHT
 from pydantic import ValidationError
 
-from helpers import DATA, TIGHT
-
-from opoise import (Asset, AssetBounds, Budget, FactorRiskModel, GroupRiskShareCap, PostTrade, Problem, RiskCap,
-                    RiskTerm, SoftSpec, SolverSettings, Universe, load_workspace, save_workspace, solve)
+from opoise import (
+    Asset,
+    AssetBounds,
+    Budget,
+    FactorRiskModel,
+    GroupRiskShareCap,
+    PostTrade,
+    Problem,
+    RiskCap,
+    RiskTerm,
+    SoftSpec,
+    SolverSettings,
+    Universe,
+    load_workspace,
+    save_workspace,
+    solve,
+)
 from opoise.compiler import compile_problem
 from opoise.errors import SolverCapabilityError
 
@@ -73,7 +87,7 @@ def error_of(call):
     return str(info.value)
 
 
-IW = dict(name="iw", factors=["industry", "world"])
+IW = {"name": "iw", "factors": ["industry", "world"]}
 W_IW = (0.3796599638, 0.0343115422, 0.1363745594, -0.0926096169, 0.4261365937, 0.1161269579)
 
 
@@ -331,19 +345,19 @@ def test_g15_factor_group_validation():
 
 def test_g16_risk_cap_validation():
     cases = [
-        (dict(factors=[]), "List should have at least 1 item after validation, not 0"),
-        (dict(measure="specific", factors=["industry"]), "factors requires measure 'factor' or 'total'"),
-        (dict(weights={"factor": -1.0, "specific": 1.0}), "Input should be greater than or equal to 0"),
-        (dict(weights={"risk": 1.0, "specific": 1.0}), "Input should be 'factor' or 'specific'"),
-        (dict(weights={"factor": 1.0}), "weights: expected the keys 'factor' and 'specific'"),
-        (dict(weights={}), "weights: expected the keys 'factor' and 'specific'"),
-        (dict(weights={"factor": 0.0, "specific": 0.0}), "weights: at least one weight must be positive"),
-        (dict(measure="factor", weights={"factor": 1.0, "specific": 1.0}), "weights requires measure 'total'"),
-        (dict(weights={"factor": float("nan"), "specific": 1.0}), "Input should be a finite number"),
-        (dict(weights={"factor": float("inf"), "specific": 1.0}), "Input should be a finite number"),
-        (dict(factors=["industry"], weights={"factor": 0.0, "specific": 1.0}),
+        ({"factors": []}, "List should have at least 1 item after validation, not 0"),
+        ({"measure": "specific", "factors": ["industry"]}, "factors requires measure 'factor' or 'total'"),
+        ({"weights": {"factor": -1.0, "specific": 1.0}}, "Input should be greater than or equal to 0"),
+        ({"weights": {"risk": 1.0, "specific": 1.0}}, "Input should be 'factor' or 'specific'"),
+        ({"weights": {"factor": 1.0}}, "weights: expected the keys 'factor' and 'specific'"),
+        ({"weights": {}}, "weights: expected the keys 'factor' and 'specific'"),
+        ({"weights": {"factor": 0.0, "specific": 0.0}}, "weights: at least one weight must be positive"),
+        ({"measure": "factor", "weights": {"factor": 1.0, "specific": 1.0}}, "weights requires measure 'total'"),
+        ({"weights": {"factor": float("nan"), "specific": 1.0}}, "Input should be a finite number"),
+        ({"weights": {"factor": float("inf"), "specific": 1.0}}, "Input should be a finite number"),
+        ({"factors": ["industry"], "weights": {"factor": 0.0, "specific": 1.0}},
          "factors has no effect with a factor weight of 0"),
-        (dict(factors="industry"), "Input should be a valid list"),
+        ({"factors": "industry"}, "Input should be a valid list"),
     ]
     for fields, message in cases:
         assert message in error_of(lambda fields=fields: RiskCap(name="c", limit=0.1, **fields))

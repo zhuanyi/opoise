@@ -3,12 +3,20 @@ from typing import Literal
 
 import cvxpy as cp
 import pytest
+from test_registry import TIGHT, tiny
 
 import opoise
-from opoise import (Budget, ObjectiveBase, Problem, SolverSettings, objective_types, register_objective,
-                    solve, unregister_objective)
+from opoise import (
+    Budget,
+    ObjectiveBase,
+    Problem,
+    SolverSettings,
+    objective_types,
+    register_objective,
+    solve,
+    unregister_objective,
+)
 from opoise.objectives import risk as objective_risk
-from test_registry import TIGHT, tiny
 
 
 @pytest.fixture

@@ -1,8 +1,9 @@
-"""Risk model providers: the protocol a risk data source implements.
+"""Risk model and alpha providers: the protocols data sources implement.
 
-The package defines the protocol only; the package never fetches data. An adapter
-maps the provider's ids and units onto FactorRiskModel and is validated like
-any other risk model, so a bad model fails at construction.
+The package defines the protocols only; the package never fetches data. An
+adapter maps the provider's ids and units onto FactorRiskModel or
+AlphaSignal and is validated like any other model, so a bad model fails at
+construction.
 """
 from __future__ import annotations
 
@@ -10,6 +11,7 @@ from collections.abc import Sequence
 from datetime import date
 from typing import Protocol, runtime_checkable
 
+from .alpha import AlphaSignal
 from .models import FactorRiskModel
 
 
@@ -40,5 +42,35 @@ class RiskModelProvider(Protocol):
         -------
         FactorRiskModel
             The validated model, with units consistent with the problem.
+        """
+        ...
+
+
+@runtime_checkable
+class AlphaProvider(Protocol):
+    """Supply a per-asset expected-return signal for a set of assets at a date.
+
+    Implement this protocol to connect the engine to an alpha data source. The
+    adapter returns a declarative signal: one value (and optional standard
+    error) per asset id, in the risk model's horizon and units (an annual
+    covariance needs annual alphas). It is checked structurally: any object
+    with a matching alpha method is accepted. It never returns callables,
+    and the engine never fetches data.
+    """
+
+    def alpha(self, asset_ids: Sequence[str], as_of: date) -> AlphaSignal:
+        """Return the alpha signal for the assets as of the given date.
+
+        Parameters
+        ----------
+        asset_ids : sequence of str
+            Universe ids to cover; the signal should name exactly these ids.
+        as_of : datetime.date
+            Observation date of the signal.
+
+        Returns
+        -------
+        AlphaSignal
+            The validated signal, with units consistent with the risk model.
         """
         ...

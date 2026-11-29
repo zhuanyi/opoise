@@ -1,13 +1,33 @@
 """Constraint registries, category discovery, TradeBounds and custom types."""
 from typing import Literal
+
 import numpy as np
 import pytest
 from pydantic import ValidationError
+
 import opoise
-from opoise import (Asset, Budget, Bounds, Category, ConstraintBase, FactorRiskModel, Problem, RiskTerm,
-                    SolverSettings, TradeBounds, Universe, categories, constraint_types, load_workspace,
-                    register_category, register_constraint, save_workspace, solve, unregister_category,
-                    unregister_constraint)
+from opoise import (
+    Asset,
+    Bounds,
+    Budget,
+    Category,
+    ConstraintBase,
+    FactorRiskModel,
+    Problem,
+    RiskTerm,
+    SolverSettings,
+    TradeBounds,
+    Universe,
+    categories,
+    constraint_types,
+    load_workspace,
+    register_category,
+    register_constraint,
+    save_workspace,
+    solve,
+    unregister_category,
+    unregister_constraint,
+)
 from opoise.constraints import holding
 
 TIGHT = {"tol_gap_abs": 1e-9, "tol_gap_rel": 1e-9, "tol_feas": 1e-9}
@@ -36,6 +56,7 @@ def floor_class(cat):
         floor: float
         def build(self, ctx):
             import cvxpy as cp
+
             from opoise.rows import Row
             a = np.zeros(ctx.n)
             a[ctx.index["A"]] = 1.0
@@ -120,6 +141,7 @@ def test_non_dcp_custom_constraint_names_itself(registry):
         type: Literal["concave_cap"] = "concave_cap"
         def build(self, ctx):
             import cvxpy as cp
+
             from opoise.rows import Row
             return Row(constraint=self.name, labels=[self.name],
                        expr=cp.hstack([-cp.sum_squares(ctx.w)]),

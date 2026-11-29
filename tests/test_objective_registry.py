@@ -1,11 +1,23 @@
 """Objective registry: categories, dispatch and a custom term solved end to end."""
 from typing import Literal
+
 import pytest
 from pydantic import ValidationError
-from opoise import (Budget, ObjectiveBase, Problem, SolverSettings, categories, objective_types,
-                    register_objective, solve, unregister_objective)
-from opoise.objectives import risk as objective_risk
 from test_registry import TIGHT, tiny
+
+from opoise import (
+    Budget,
+    ObjectiveBase,
+    Problem,
+    SolverSettings,
+    categories,
+    objective_types,
+    register_objective,
+    solve,
+    unregister_objective,
+)
+from opoise.objectives import risk as objective_risk
+
 
 @pytest.fixture
 def objectives():
@@ -21,7 +33,7 @@ def test_unknown_objective_type_lists_registered_tags():
     with pytest.raises(ValidationError) as info:
         Problem.model_validate(data)
     assert "unknown objective type 'nope'" in str(info.value) and "risk" in str(info.value)
-    assert {c.name for c in categories("objective")} == {"RISK"} and set(objective_types()) == {"risk"}
+    assert {c.name for c in categories("objective")} == {"ALPHA", "RISK"} and set(objective_types()) == {"alpha", "alpha_uncertainty", "epo", "risk"}
 
 def test_custom_objective_solves_end_to_end(objectives):
     @register_objective

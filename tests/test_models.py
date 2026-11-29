@@ -1,16 +1,30 @@
 import numpy as np
 import pydantic
 import pytest
-
-from opoise import (Asset, AssetBounds, BetaBounds, Bounds, Budget, FactorExposureBounds,
-                              FactorRiskModel, GroupBounds, GroupRiskCap, LinearBounds, Problem, RiskCap,
-                              RiskTerm, Turnover, Universe)
 from helpers import DATA, IDS
+
+from opoise import (
+    Asset,
+    AssetBounds,
+    BetaBounds,
+    Bounds,
+    Budget,
+    FactorExposureBounds,
+    FactorRiskModel,
+    GroupBounds,
+    GroupRiskCap,
+    LinearBounds,
+    Problem,
+    RiskCap,
+    RiskTerm,
+    Turnover,
+    Universe,
+)
 
 
 def rm(**over):
-    base = dict(asset_ids=["A", "B"], factor_ids=["F1"], exposures=[[1.0], [0.5]],
-                factor_covariance=[[0.04]], specific_variance=[0.01, 0.02])
+    base = {"asset_ids": ["A", "B"], "factor_ids": ["F1"], "exposures": [[1.0], [0.5]],
+                "factor_covariance": [[0.04]], "specific_variance": [0.01, 0.02]}
     base.update(over)
     return FactorRiskModel(**base)
 
@@ -24,7 +38,7 @@ def test_risk_model_ok_and_from_arrays():
     assert m2 == m and isinstance(m2.exposures[0][0], float)
 
 
-TWO = dict(factor_ids=["F1", "F2"], exposures=[[1.0, 0.0], [0.5, 0.0]])
+TWO = {"factor_ids": ["F1", "F2"], "exposures": [[1.0, 0.0], [0.5, 0.0]]}
 
 
 @pytest.mark.parametrize("over,msg", [
@@ -77,8 +91,8 @@ def test_universe_and_bounds_validation():
 
 
 def base_kwargs():
-    return dict(universe=DATA.universe, risk_model=DATA.risk_model, benchmark=DATA.benchmark,
-                objective=[RiskTerm(aversion=1.0)])
+    return {"universe": DATA.universe, "risk_model": DATA.risk_model, "benchmark": DATA.benchmark,
+                "objective": [RiskTerm(aversion=1.0)]}
 
 
 @pytest.mark.parametrize("kwargs,msg", [

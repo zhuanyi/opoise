@@ -1,11 +1,25 @@
 """Compile/solve coverage of constraint variants the other files do not exercise (review finding 10)."""
 import numpy as np
 import pytest
+from helpers import BENCH, BETA, IDS, ONE, SIGMA, W_MV, D, as_dict, problem, row, vec
 
-from opoise import (AssetBounds, BetaBounds, Bounds, Budget, FactorExposureBounds, GroupBounds,
-                              GroupRiskCap, LinearBounds, RiskCap, RiskTerm, SolverSettings, Turnover,
-                              compile_problem, risk_report, solve)
-from helpers import BENCH, BETA, D, IDS, ONE, SIGMA, W_MV, as_dict, problem, row, vec
+from opoise import (
+    AssetBounds,
+    BetaBounds,
+    Bounds,
+    Budget,
+    FactorExposureBounds,
+    GroupBounds,
+    GroupRiskCap,
+    LinearBounds,
+    RiskCap,
+    RiskTerm,
+    SolverSettings,
+    Turnover,
+    compile_problem,
+    risk_report,
+    solve,
+)
 
 MINVAR = [RiskTerm(aversion=1.0)]
 MINACT = [RiskTerm(active=True, aversion=1.0)]

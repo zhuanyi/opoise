@@ -1,9 +1,36 @@
 import numpy as np
 import pytest
+from helpers import (
+    BENCH,
+    BETA,
+    IDS,
+    ONE,
+    SECTOR,
+    SIGMA,
+    W_MV,
+    B,
+    as_dict,
+    problem,
+    row,
+    te,
+    vec,
+    vol,
+)
 
-from opoise import (AssetBounds, BetaBounds, Bounds, Budget, FactorExposureBounds, GroupBounds,
-                              GroupRiskCap, LinearBounds, RiskCap, RiskTerm, Turnover, solve)
-from helpers import (B, BENCH, BETA, IDS, ONE, SECTOR, SIGMA, W_MV, as_dict, problem, row, te, vec, vol)
+from opoise import (
+    AssetBounds,
+    BetaBounds,
+    Bounds,
+    Budget,
+    FactorExposureBounds,
+    GroupBounds,
+    GroupRiskCap,
+    LinearBounds,
+    RiskCap,
+    RiskTerm,
+    Turnover,
+    solve,
+)
 
 BUDGET = Budget(name="budget")
 MINVAR = [RiskTerm(aversion=1.0)]

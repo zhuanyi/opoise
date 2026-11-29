@@ -1,10 +1,25 @@
 """Shadow prices: the dual of every constraint row label."""
 import numpy as np
 import pytest
+from helpers import DATA, TIGHT, W_MV, problem, te, vec
 
-from helpers import DATA, TIGHT, problem, te, vec, W_MV
-from opoise import (Asset, AssetBounds, BetaBounds, Bounds, Budget, FactorRiskModel, GroupBounds,
-                    GroupRiskShareCap, Problem, RiskCap, RiskTerm, SolverSettings, Turnover, Universe, solve)
+from opoise import (
+    Asset,
+    AssetBounds,
+    BetaBounds,
+    Bounds,
+    Budget,
+    FactorRiskModel,
+    GroupBounds,
+    GroupRiskShareCap,
+    Problem,
+    RiskCap,
+    RiskTerm,
+    SolverSettings,
+    Turnover,
+    Universe,
+    solve,
+)
 from opoise.result import ConstraintRowReport
 
 

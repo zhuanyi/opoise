@@ -1,6 +1,17 @@
-from opoise import (AssetBounds, BetaBounds, Bounds, Budget, FactorExposureBounds, RiskCap, RiskTerm,
-                              SolverSettings, Turnover, solve)
 from helpers import DATA, W_MV, problem, vol
+
+from opoise import (
+    AssetBounds,
+    BetaBounds,
+    Bounds,
+    Budget,
+    FactorExposureBounds,
+    RiskCap,
+    RiskTerm,
+    SolverSettings,
+    Turnover,
+    solve,
+)
 
 MINVAR = [RiskTerm(aversion=1.0)]
 

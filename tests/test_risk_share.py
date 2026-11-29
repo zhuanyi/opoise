@@ -6,12 +6,26 @@ Euler shares computed from the final weights (never the approximation).
 """
 import numpy as np
 import pytest
+from helpers import BENCH, IDS, SECTOR, SIGMA, TIGHT, W_MV, problem, row, vec
 from pydantic import ValidationError
 
-from opoise import (Asset, AssetBounds, Budget, FactorRiskModel, GroupRiskShareCap, OpoiseError, Problem, RiskTerm,
-                    SolverCapabilityError, SolverSettings, Universe, compile_problem, load_workspace, save_workspace,
-                    solve)
-from helpers import BENCH, IDS, SECTOR, SIGMA, TIGHT, W_MV, problem, row, vec
+from opoise import (
+    Asset,
+    AssetBounds,
+    Budget,
+    FactorRiskModel,
+    GroupRiskShareCap,
+    OpoiseError,
+    Problem,
+    RiskTerm,
+    SolverCapabilityError,
+    SolverSettings,
+    Universe,
+    compile_problem,
+    load_workspace,
+    save_workspace,
+    solve,
+)
 
 BUDGET = Budget(name="budget")
 MINVAR = [RiskTerm(aversion=1.0)]

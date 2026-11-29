@@ -4,13 +4,28 @@ from typing import Literal
 import cvxpy as cp
 import numpy as np
 import pytest
+from helpers import TIGHT
 
-from opoise import (Asset, Budget, ConstraintBase, FactorRiskModel, OpoiseError, Problem, RiskTerm,
-                    SolverSettings, Universe, categories, compile_problem, constraint_types,
-                    register_constraint, solve, unregister_category, unregister_constraint)
+from opoise import (
+    Asset,
+    Budget,
+    ConstraintBase,
+    FactorRiskModel,
+    OpoiseError,
+    Problem,
+    RiskTerm,
+    SolverSettings,
+    Universe,
+    categories,
+    compile_problem,
+    constraint_types,
+    register_constraint,
+    solve,
+    unregister_category,
+    unregister_constraint,
+)
 from opoise.constraints import linear
 from opoise.rows import Row
-from helpers import TIGHT
 
 
 @pytest.fixture

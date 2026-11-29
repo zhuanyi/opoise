@@ -4,12 +4,30 @@ import json
 import numpy as np
 import pytest
 import yaml
+from helpers import DATA, TIGHT, problem
 from pydantic import ValidationError
 
-from helpers import DATA, TIGHT, problem
-from opoise import (Asset, AssetBounds, BetaBounds, Bounds, Budget, FactorRiskModel, GroupBounds,
-                    GroupRiskShareCap, PostTrade, Problem, Result, RiskCap, RiskTerm, SoftSpec,
-                    SolverSettings, Universe, load_workspace, save_workspace, solve)
+from opoise import (
+    Asset,
+    AssetBounds,
+    BetaBounds,
+    Bounds,
+    Budget,
+    FactorRiskModel,
+    GroupBounds,
+    GroupRiskShareCap,
+    PostTrade,
+    Problem,
+    Result,
+    RiskCap,
+    RiskTerm,
+    SoftSpec,
+    SolverSettings,
+    Universe,
+    load_workspace,
+    save_workspace,
+    solve,
+)
 from opoise.post_trade import apply_post_trade
 
 IDS = ["A", "B", "C", "D", "E", "F"]
@@ -343,8 +361,8 @@ def test_p14_validation_and_workspace(tmp_path):
     assert PostTrade.model_validate_json('{"min_trade": 0.01, "mode": "drop", "max_iter": 3}').max_iter == 3
 
     reserved = AssetBounds(name="post_trade_fixed", lower=0.0)
-    base = dict(universe=DATA.universe, risk_model=DATA.risk_model,
-                objective=[RiskTerm(aversion=1.0)], constraints=[reserved])
+    base = {"universe": DATA.universe, "risk_model": DATA.risk_model,
+                "objective": [RiskTerm(aversion=1.0)], "constraints": [reserved]}
     with pytest.raises(ValidationError,
                        match="constraint name 'post_trade_fixed' is reserved for the post-trade filter"):
         Problem(**base, settings=SolverSettings(post_trade=PostTrade(min_trade=0.01, mode="drop")))

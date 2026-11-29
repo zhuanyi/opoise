@@ -64,6 +64,16 @@ class CompileContext:
     w_ref : numpy.ndarray or None
         Linearisation point of a share-of-risk cap, in universe order, or
         None when the compilation is not inside the sequential approximation.
+    variance : numpy.ndarray
+        Diagonal of the factor-form covariance, shape (n,), in universe
+        order.
+    alpha : numpy.ndarray or None
+        Per-asset expected returns in universe order, with zeros for missing
+        ids when the signal's ``missing`` is ``"zero"``; None without a
+        signal.
+    alpha_sd : numpy.ndarray or None
+        Per-asset standard errors in universe order; None without an
+        uncertainty block on the signal.
 
     Parameters
     ----------
@@ -98,6 +108,9 @@ class CompileContext:
     beta: np.ndarray | None
     w: cp.Variable
     w_ref: np.ndarray | None
+    variance: np.ndarray
+    alpha: np.ndarray | None
+    alpha_sd: np.ndarray | None
 
     def __init__(self, problem: Problem, w_ref: np.ndarray | None = None) -> None:
         """Slice the problem's data and create the weight variable.
@@ -126,6 +139,7 @@ class CompileContext:
         factor_root = eigenvectors * np.sqrt(np.clip(eigenvalues, 0.0, None))
         self.LtBt = factor_root.T @ self.B.T
         self.sqrt_d = np.sqrt(self.d)
+        self.variance = np.sum(self.LtBt**2, axis=0) + self.d
         holdings = problem.initial_holdings
         self.w0 = np.fromiter(
             (holdings.get(asset_id, 0.0) for asset_id in self.ids), dtype=float, count=self.n
@@ -140,6 +154,21 @@ class CompileContext:
                 count=self.n,
             )
             self.beta = beta_vector(problem)
+        signal = problem.alpha
+        if signal is None:
+            self.alpha = None
+            self.alpha_sd = None
+        else:
+            self.alpha = np.fromiter(
+                (signal.values.get(asset_id, 0.0) for asset_id in self.ids), dtype=float, count=self.n
+            )
+            self.alpha_sd = (
+                None
+                if signal.uncertainty is None
+                else np.fromiter(
+                    (signal.uncertainty.get(asset_id, 0.0) for asset_id in self.ids), dtype=float, count=self.n
+                )
+            )
         self.w = cp.Variable(self.n, name="w")
 
     def x(self, active: bool) -> cp.Expression:

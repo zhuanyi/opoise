@@ -14,6 +14,7 @@ import pkgutil
 from pydantic import SerializeAsAny
 
 from ..registry import Category, categories, register_category, unregister_category
+from .alpha import AlphaTerm, AlphaUncertaintyTerm, EpoTerm
 from .base import OBJECTIVES, ObjectiveBase
 from .risk import RiskTerm
 
@@ -102,7 +103,10 @@ _discover()
 
 __all__ = [
     "OBJECTIVES",
+    "AlphaTerm",
+    "AlphaUncertaintyTerm",
     "Category",
+    "EpoTerm",
     "ObjectiveBase",
     "ObjectiveTerm",
     "RiskTerm",

@@ -173,7 +173,7 @@ constraint is the binding one.
 
 The default is Clarabel, which solves every problem the package builds. `OSQP` is faster
 on the QP subset (no `risk_cap`, `group_risk_cap` or `group_risk_share_cap`
-row) and `solve` raises `SolverCapabilityError` rather than letting it fail
+row and no `AlphaUncertaintyTerm`) and `solve` raises `SolverCapabilityError` rather than letting it fail
 obscurely on a cone problem. `SCS` handles the same classes with looser
 accuracy, and `MOSEK` is optional and licensed by the user: install it with
 `uv pip install 'opoise[mosek]'`. Asking for a solver that is not installed
@@ -795,6 +795,121 @@ hair below it and be removed, which can make `nearest` or `resolve`
 infeasible (for example a trade lower bound equal to `min_trade`); set
 `min_trade` a little below such a bound. The comparison is strict, with no
 tolerance of its own.
+
+## Expected returns
+
+An `AlphaSignal` carries per-asset expected returns, in fractions, over the
+risk model's horizon (an annual covariance needs annual alphas). The signal is
+declarative: the engine reads it, never estimates it. Build one from a dict
+keyed by asset id, with an optional per-asset standard error:
+
+```python
+from opoise import AlphaSignal
+sig = AlphaSignal(values={"A000": 0.02, "A001": 0.01},
+                  uncertainty={"A000": 0.005, "A001": 0.004})
+```
+
+Universe assets absent from `values` are refused by default (`missing="error"`);
+set `missing="zero"` to treat them as zero. The `uncertainty` dict, when given,
+must have exactly the keys of `values`: an alpha without an uncertainty is
+refused rather than silently given zero.
+
+`scale` on `AlphaTerm` converts units (12 for monthly alphas with an annual
+model) or sets the signal's weight against risk. Mean-variance in eight lines:
+
+```python
+from opoise import AlphaTerm, Budget, Problem, RiskTerm, solve
+p = Problem(universe=data.universe, risk_model=data.risk_model,
+            objective=[AlphaTerm(), RiskTerm(aversion=2.0)],
+            constraints=[Budget(name="budget")], alpha=sig)
+r = solve(p)
+```
+
+The closed form is $w^\star = \Sigma^{-1}s/(2\lambda)$; with a budget it is
+$(2\lambda\Sigma)^{-1}(s + \nu 1)$. An `AlphaTerm` alone with no risk term and
+no bounds is unbounded (a status, not an error): always add a risk term or
+bounds.
+
+`result.diagnostics.alpha` carries the expected return, the active expected
+return against the benchmark, per-asset contributions and the uncertainty
+($\lVert \sigma_\alpha \circ w \rVert_2$). `alpha_report(problem, weights)` does
+the same on any portfolio, whether or not it came from a solve. A problem
+without an alpha signal returns `None` from both.
+
+Duals and soft penalties are in return-utility units: a soft penalty above
+`|dual|` reproduces the hard solve.
+
+### Enhanced portfolio optimisation
+
+`EpoTerm` replaces `AlphaTerm` + `RiskTerm` with a single term that shrinks all
+correlations toward zero by a factor $\theta$ and optionally pulls the portfolio
+toward an anchor (Pedersen, Babu & Levine 2021). The shrunk covariance is
+$\Sigma_\theta = (1-\theta)\Sigma + \theta V$, where $V = \mathrm{diag}(\Sigma)$;
+no $n \times n$ matrix is formed.
+
+```python
+from opoise import AlphaSignal, Budget, EpoTerm, Problem, solve
+sig = AlphaSignal(values={a.id: 0.01 for a in data.universe.assets},
+                  uncertainty={a.id: 0.002 for a in data.universe.assets})
+p = Problem(universe=data.universe, risk_model=data.risk_model,
+            objective=[EpoTerm(aversion=2.0, shrinkage=0.75, anchor="benchmark")],
+            constraints=[Budget(name="budget")], alpha=sig, benchmark=data.benchmark)
+r = solve(p)
+```
+
+`shrinkage` is $\theta \in [0, 1]$: $\theta = 0$ is MVO (equals `AlphaTerm` +
+`RiskTerm`); $\theta = 1$ with an anchor is $w = a$; $\theta = 1$ with
+`anchor="none"` is the signal-weighted portfolio $w_i = s_i/(2\lambda V_i)$.
+`anchor` is "none" (default), "benchmark" or "initial". The term is a convex QP
+for every $\theta$; OSQP accepts it.
+
+EPO changes the covariance **only inside its own objective term**. Risk caps,
+`RiskTerm`s next to it, risk reports and duals use the risk model's $\Sigma$
+unchanged. Combining `EpoTerm` and `AlphaTerm` in the same problem is refused
+(the EPO term already contains the alpha); combining `EpoTerm` and `RiskTerm` is
+allowed (the closed forms then no longer apply).
+
+`shrinkage` ($\theta$) is the caller's choice: the paper's tests use values in
+the 0.5–0.9 range and tune $\theta$ out of sample. Start near 0.75 and move
+toward 0 only when you have a well-conditioned covariance estimate and a reason
+to trust it.
+
+### Robust alpha
+
+`AlphaUncertaintyTerm` adds a worst-case penalty for alpha uncertainty. The
+term is $\kappa\,\|\Omega^{1/2}(w - a)\|_2$, where $\kappa$ is `kappa`, $a$ is
+the anchor, and $\Omega$ is the uncertainty shape (`omega`). With
+`omega="signal"` (default), $\Omega = \mathrm{diag}(\sigma_\alpha^2)$ from the
+per-asset standard errors in `AlphaSignal.uncertainty`; with `omega="diagonal"`,
+$\Omega = V = \mathrm{diag}(\Sigma)$; with `omega="risk"`, $\Omega = \Sigma$.
+
+```python
+from opoise import AlphaSignal, AlphaTerm, AlphaUncertaintyTerm, Budget, Problem, RiskTerm, solve
+sig = AlphaSignal(values={a.id: 0.01 for a in data.universe.assets},
+                  uncertainty={a.id: 0.002 for a in data.universe.assets})
+p = Problem(universe=data.universe, risk_model=data.risk_model,
+            objective=[AlphaTerm(), RiskTerm(aversion=2.0),
+                       AlphaUncertaintyTerm(kappa=0.5, omega="signal", anchor="benchmark")],
+            constraints=[Budget(name="budget")], alpha=sig, benchmark=data.benchmark)
+```
+
+The term is a second-order cone; OSQP cannot solve it (use Clarabel, SCS or
+MOSEK). With `omega="diagonal"`, the robust minimiser traces EPO's portfolios
+at an implied $\theta^\star$; the robust term has a dead zone (unconstrained,
+$w^\star = a$ exactly when $\kappa$ is large enough), whereas EPO reaches the
+anchor only at $\theta = 1$. Combining `EpoTerm` and `AlphaUncertaintyTerm` is
+allowed but double-shrinks.
+
+If the solver returns `optimal_inaccurate` near the kink (large $\kappa$),
+loosen the tolerances rather than tighten them.
+
+### Extending with alpha-aware terms
+
+A project term that reads the signal sets `requires_alpha = True` on its class
+and uses `ctx.alpha` (a float array in universe order, `None` without a signal;
+validation refuses the term when the problem has no alpha). The context also
+carries `ctx.alpha_sd` (the per-asset standard errors, `None` without
+uncertainty) and `ctx.variance` ($\mathrm{diag}(\Sigma)$ in factor form).
 
 ## Extending Opoise
 

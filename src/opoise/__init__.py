@@ -2,10 +2,12 @@
 
 The package exposes declarative problem models (universe, factor risk model,
 objectives, constraints, solver settings), JSON/YAML workspace files with a
-loader protocol, a risk model provider protocol, a synthetic data generator,
-risk analytics and a solve entry point. Importing the package does not import
-cvxpy: solve, compile_problem and CompiledProblem are loaded on first use.
+loader protocol, a risk model provider protocol and an alpha provider
+protocol, a synthetic data generator, risk analytics and a solve entry point.
+Importing the package does not import cvxpy: solve, compile_problem and
+CompiledProblem are loaded on first use.
 """
+from .alpha import AlphaSignal
 from .constraints import (
     AssetBounds,
     BetaBounds,
@@ -25,7 +27,7 @@ from .constraints import (
     register_constraint,
     unregister_constraint,
 )
-from .diagnostics import predicted_beta, risk_report
+from .diagnostics import alpha_report, predicted_beta, risk_report
 from .errors import (
     OpoiseError,
     SolverCapabilityError,
@@ -34,6 +36,9 @@ from .errors import (
 )
 from .models import Asset, FactorRiskModel, PostTrade, Problem, SolverSettings, Universe
 from .objectives import (
+    AlphaTerm,
+    AlphaUncertaintyTerm,
+    EpoTerm,
     ObjectiveBase,
     ObjectiveTerm,
     RiskTerm,
@@ -41,9 +46,10 @@ from .objectives import (
     register_objective,
     unregister_objective,
 )
-from .providers import RiskModelProvider
+from .providers import AlphaProvider, RiskModelProvider
 from .registry import Category, categories, register_category, unregister_category
 from .result import (
+    AlphaReport,
     ConstraintRowReport,
     Diagnostics,
     HierarchyReport,
@@ -64,7 +70,7 @@ from .workspace import (
     save_workspace,
 )
 
-__version__ = "0.5.0"
+__version__ = "0.6.0"
 
 _LAZY = {"solve": "optimize", "compile_problem": "compiler", "CompiledProblem": "compiler"}
 """Public names that need cvxpy, and the module that defines them."""
@@ -100,6 +106,11 @@ def __getattr__(name: str):
 
 
 __all__ = [
+    "AlphaProvider",
+    "AlphaReport",
+    "AlphaSignal",
+    "AlphaTerm",
+    "AlphaUncertaintyTerm",
     "Asset",
     "AssetBounds",
     "BetaBounds",
@@ -111,6 +122,7 @@ __all__ = [
     "ConstraintBase",
     "ConstraintRowReport",
     "Diagnostics",
+    "EpoTerm",
     "FactorExposureBounds",
     "FactorRiskModel",
     "GroupBounds",
@@ -145,6 +157,7 @@ __all__ = [
     "WorkspaceFormatError",
     "WorkspaceLoader",
     "__version__",
+    "alpha_report",
     "categories",
     "compile_problem",
     "constraint_types",

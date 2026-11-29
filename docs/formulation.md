@@ -131,6 +131,16 @@ The objective is a sum of terms, one positive aversion times one variance each;
 minimising it is the whole of a problem's preference. Every term is convex, so
 any sum of them stays convex, and the minimisation has no factor of one half.
 
+### Alpha signals
+
+An alpha signal is a per-asset expected return, in fractions, over the risk
+model's horizon (an annual covariance needs annual alphas). The signal is
+declarative: the engine reads it, never estimates it. Units and horizon must
+match the risk model; the engine cannot check this, so document the choice.
+Reward terms enter the objective negated (the objective is minimised), so
+`AlphaTerm.scale` converts units (12 for monthly alphas with an annual model)
+or sets the signal's weight against risk.
+
 ### `RiskTerm`
 
 Fields: `type` (constant "risk"), `measure` ("total", "factor" or "specific"),
@@ -144,7 +154,7 @@ $$
 $$
 
 Convexity: convex QP. Each term is a positive multiple of a squared affine map,
-so it is QP-representable, and OSQP is allowed as long as no cone row is
+so it is QP-representable, and OSQP is allowed as long as no cone row and no cone objective term is
 present.
 
 A term compiles to `aversion * cp.sum_squares(risk_parts(x, measure))`; the
@@ -154,6 +164,112 @@ aversion equals one `total` term. A weighted factor and specific objective is
 those two terms with their own aversions,
 `a * RiskTerm(measure="factor") + b * RiskTerm(measure="specific")`; no
 factor selection is offered on an objective term.
+
+### `AlphaTerm`
+
+Fields: `type` (constant "alpha"), `scale` (strictly positive, default 1.0),
+`active`. With $x = w$ or $x = w - b$ when `active`, and $s = \mathrm{scale} \cdot \alpha$ the scaled signal:
+
+$$
+-\,s^\top x
+$$
+
+Convexity: affine (LP); with a risk term a QP. With `RiskTerm(aversion=λ)` and
+no constraints, the closed form is $w^\star = \Sigma^{-1}s/(2\lambda)$; with a
+budget $1^\top w = 1$ the solution is $(2\lambda\Sigma)^{-1}(s + \nu 1)$ with
+$\nu = (1 - 1^\top(2\lambda\Sigma)^{-1}s)/(1^\top(2\lambda\Sigma)^{-1}1)$. `active=True`
+changes the objective by the constant $s^\top b$ only. An `AlphaTerm` alone with
+no risk term and no bounds is unbounded (a status, not an error).
+
+### `EpoTerm`
+
+Fields: `type` (constant "epo"), `aversion` (strictly positive), `shrinkage`
+(in $[0, 1]$), `anchor` (one of "none", "benchmark", "initial"; default "none"),
+`scale` (strictly positive, default 1.0). Enhanced portfolio optimisation
+objective from Pedersen, Babu & Levine (2021): shrinks all correlations toward
+zero by $\theta$ and optionally pulls the portfolio toward an anchor $a$. Let
+$\lambda$ be `aversion`, $\theta$ be `shrinkage`, $s = \mathrm{scale} \cdot \alpha$
+the scaled signal, $V = \mathrm{diag}(\Sigma)$, and $\Sigma_\theta = (1-\theta)\Sigma + \theta V$
+the shrunk covariance.
+
+With `anchor="none"` (the paper's Eq. 20):
+
+$$
+\lambda\, w^\top \Sigma_\theta\, w - s^\top w
+$$
+
+With `anchor="benchmark"` or `anchor="initial"` (the paper's Eq. 18 with $\Lambda = \lambda V$):
+
+$$
+(1-\theta)(\lambda\, w^\top \Sigma\, w - s^\top w) + \theta\lambda\, (w - a)^\top V\, (w - a)
+$$
+
+Convexity: convex QP for every $\theta \in [0, 1]$; OSQP accepted. Limits:
+$\theta = 0$ is MVO (`EpoTerm` with `anchor="none"` equals `AlphaTerm` + `RiskTerm`);
+$\theta = 1$ with an anchor is $w = a$; $\theta = 1$ with `anchor="none"` is the
+signal-weighted portfolio $w_i = s_i/(2\lambda V_i)$. Under constraints there is
+no closed form; the term is minimised subject to them. The risk model's $\Sigma$
+is unchanged: risk caps, `RiskTerm`s, risk reports and duals use $\Sigma$, never
+$\Sigma_\theta$. The general unconstrained solutions (Pedersen, Babu & Levine,
+"Enhanced Portfolio Optimization", *Financial Analysts Journal*, Eq. 18 and 20;
+$\gamma = 2\lambda$) are:
+
+$$
+w^\star = \Sigma_\theta^{-1}\left[\frac{(1-\theta)\,s}{2\lambda} + \theta\, V\, a\right]
+\qquad\text{(Eq. 18, anchored)},
+$$
+
+$$
+w^\star = \frac{1}{2\lambda}\,\Sigma_\theta^{-1}\,s
+\qquad\text{(Eq. 20, anchor "none")}.
+$$
+
+### `AlphaUncertaintyTerm`
+
+Fields: `type` (constant "alpha_uncertainty"), `kappa` (strictly positive),
+`omega` (one of "signal", "diagonal", "risk"; default "signal"), `anchor` (one
+of "none", "benchmark", "initial"; default "none"). Robust alpha: worst-case
+alpha shortfall over an ellipsoidal uncertainty set. Let $\kappa$ be `kappa`,
+$a$ the anchor, and $\Omega$ the uncertainty shape. The uncertainty set is
+$U = \{\mu : \|\Omega^{-1/2}(\mu - s)\|_2 \leq \kappa\}$. The worst-case expected
+active return of $w$ against the anchor is
+
+$$
+\min_{\mu \in U} \mu^\top(w - a) = s^\top(w - a) - \kappa\,\|\Omega^{1/2}(w - a)\|_2.
+$$
+
+Minimising the negative of it plus risk gives `AlphaTerm` + `RiskTerm` +
+`AlphaUncertaintyTerm`, where the last is $\kappa\,\|\Omega^{1/2}(w - a)\|_2$.
+
+How $\Omega$ is supplied (`omega`):
+
+| `omega` | $\Omega$ | $\Omega^{1/2}x$ built as | Meaning of $\kappa$ |
+|---|---|---|---|
+| "signal" | $\mathrm{diag}(\sigma_\alpha^2)$ from `AlphaSignal.uncertainty` | $\sigma_\alpha \circ x$ | Number of standard deviations of the estimate |
+| "diagonal" | $V = \mathrm{diag}(\Sigma)$ | $\sqrt{V} \circ x$ | Alpha noise per unit of asset volatility |
+| "risk" | $\Sigma$ | $\mathrm{risk\_parts}(x, \mathrm{"total"})$ | A Sharpe-ratio haircut |
+
+Convexity: second-order cone; OSQP cannot solve it (use Clarabel, SCS or MOSEK).
+
+### EPO and robust alpha compared
+
+With `omega="diagonal"`, the robust minimiser $w^\star$ (if $w^\star \neq a$)
+satisfies the KKT conditions of $\lambda w^\top\Sigma w - s^\top w + (\rho/2)\|\sqrt{V} \circ (w - a)\|_2^2$
+with $\rho = \kappa/\|\sqrt{V} \circ (w^\star - a)\|$, and that objective is
+`EpoTerm`$(\lambda, \theta^\star, a)$ divided by $1 - \theta^\star$ with
+$\theta^\star = \rho/(\rho + 2\lambda)$. The two are the same family of portfolios
+with different parameterisations. Differences: $\theta^\star$ is implicit (known
+only after solving); the robust term has a **dead zone** (unconstrained,
+$w^\star = a$ exactly when $\kappa \geq \|V^{-1/2}(s - 2\lambda\Sigma a)\|$),
+whereas EPO reaches the anchor only at $\theta = 1$.
+
+When to use which: EPO when one tuning parameter is wanted, the problem should
+stay a QP (OSQP, speed) and the signal has no per-asset error estimates; robust
+with `omega="signal"` when per-asset uncertainties exist and should down-weight
+unreliable alphas individually; `omega="diagonal"` reproduces EPO's portfolios
+with a confidence-radius parameter and a dead zone; `omega="risk"` is a
+volatility penalty. Combining `EpoTerm` and `AlphaUncertaintyTerm` is allowed
+but double-shrinks.
 
 ## Constraints
 

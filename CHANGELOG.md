@@ -6,6 +6,25 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-11-29
+
+### Added
+
+- Expected returns: `AlphaSignal` on `Problem.alpha`, the `alpha` objective
+  term, `Diagnostics.alpha` and `alpha_report`, and the `AlphaProvider`
+  protocol.
+- Enhanced portfolio optimisation: `EpoTerm` shrinks correlations toward zero
+  by a factor theta and optionally pulls the portfolio toward an anchor
+  (Pedersen, Babu & Levine 2021).
+- Robust alpha: `AlphaUncertaintyTerm` adds a worst-case penalty for alpha
+  uncertainty over an ellipsoidal set, with three uncertainty shapes
+  (`omega="signal"`, `"diagonal"`, `"risk"`).
+
+### Changed
+
+- The OSQP capability message now mentions cone objective terms
+  (`alpha_uncertainty`) in addition to cone rows.
+
 ## [0.5.0] - 2026-11-28
 
 ### Added

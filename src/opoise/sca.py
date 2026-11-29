@@ -17,7 +17,7 @@ from __future__ import annotations
 import numpy as np
 
 from .compiler import CompiledProblem, compile_problem, row_duals, run
-from .diagnostics import risk_report
+from .diagnostics import alpha_report, risk_report
 from .errors import OpoiseError, SolverCapabilityError
 from .models import Problem
 from .result import ConstraintRowReport, Diagnostics, Result, ScaReport
@@ -146,6 +146,7 @@ def solve_sca(problem: Problem) -> Result:
         turnover=float(sum(abs(trade) for trade in trades.values())),
         constraints=reports,
         binding=[report.row for report in reports if report.binding],
+        alpha=alpha_report(problem, weights),
     )
     last_status = map_status(raw)
     if converged:

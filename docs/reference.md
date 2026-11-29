@@ -14,6 +14,8 @@ On GitHub or Forgejo this page shows only the `:::` directives. Build the site w
 
 ::: opoise.objectives
 
+::: opoise.alpha
+
 ::: opoise.models
 
 ::: opoise.synthetic

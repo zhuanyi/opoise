@@ -13,9 +13,9 @@ from collections.abc import Mapping
 import numpy as np
 
 from .models import UNASSIGNED, Problem
-from .result import RiskReport
+from .result import AlphaReport, RiskReport
 
-__all__ = ["UNASSIGNED", "beta_vector", "predicted_beta", "risk_report"]
+__all__ = ["UNASSIGNED", "alpha_report", "beta_vector", "predicted_beta", "risk_report"]
 
 
 def _universe_arrays(problem: Problem) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -45,6 +45,81 @@ def _benchmark_vector(problem: Problem) -> np.ndarray:
         (benchmark.get(asset_id, 0.0) for asset_id in problem.universe.ids()),
         dtype=float,
         count=len(problem.universe.assets),
+    )
+
+
+def alpha_report(problem: Problem, weights: Mapping[str, float]) -> AlphaReport | None:
+    """Return the expected return and uncertainty of a portfolio from the alpha signal.
+
+    The report carries the signal itself (not the scaled term values), so it
+    is the same whether or not an alpha term is in the objective. Returns None
+    when the problem has no alpha.
+
+    Parameters
+    ----------
+    problem : Problem
+        Supplies the universe order, the alpha signal and the benchmark.
+    weights : mapping of str to float
+        Portfolio weights as fractions of NAV, keyed by asset id; assets
+        missing from the mapping have weight zero.
+
+    Returns
+    -------
+    AlphaReport or None
+        Expected return, active expected return, per-asset contributions and
+        uncertainty, or None when the problem has no alpha.
+
+    Raises
+    ------
+    ValueError
+        If a key of weights is not an asset of the universe ("weights: unknown
+        asset '<id>'").
+
+    Examples
+    --------
+    >>> from opoise import AlphaSignal, Problem, RiskTerm, alpha_report, synthetic_data
+    >>> data = synthetic_data()
+    >>> sig = AlphaSignal(values={a.id: 0.01 for a in data.universe.assets})
+    >>> problem = Problem(universe=data.universe, risk_model=data.risk_model,
+    ...                   objective=[RiskTerm(aversion=1.0)], alpha=sig)
+    >>> report = alpha_report(problem, data.benchmark)
+    >>> report is not None and abs(report.expected_return) > 0
+    True
+    """
+    if problem.alpha is None:
+        return None
+    w = _weight_vector(problem, weights)
+    ids = problem.universe.ids()
+    alpha = np.fromiter(
+        (problem.alpha.values.get(asset_id, 0.0) for asset_id in ids), dtype=float, count=len(ids)
+    )
+    expected_return = float(alpha @ w)
+    if problem.benchmark is None:
+        active_expected_return = None
+    else:
+        b = _benchmark_vector(problem)
+        active_expected_return = float(alpha @ (w - b))
+    by_asset = {asset_id: float(alpha[i] * w[i]) for i, asset_id in enumerate(ids)}
+    if problem.alpha.uncertainty is None:
+        uncertainty = None
+        active_uncertainty = None
+    else:
+        sd = np.fromiter(
+            (problem.alpha.uncertainty.get(asset_id, 0.0) for asset_id in ids),
+            dtype=float,
+            count=len(ids),
+        )
+        uncertainty = float(np.linalg.norm(sd * w))
+        if problem.benchmark is None:
+            active_uncertainty = None
+        else:
+            active_uncertainty = float(np.linalg.norm(sd * (w - b)))
+    return AlphaReport(
+        expected_return=expected_return,
+        active_expected_return=active_expected_return,
+        by_asset=by_asset,
+        uncertainty=uncertainty,
+        active_uncertainty=active_uncertainty,
     )
 
 

@@ -5,12 +5,30 @@ import cvxpy as cp
 import numpy as np
 import pytest
 import yaml
+from helpers import BENCH, BETA, DATA, SIGMA, TIGHT, problem, row, te
 from pydantic import ValidationError
 
-from helpers import BENCH, BETA, DATA, SIGMA, TIGHT, problem, row, te
-from opoise import (Asset, AssetBounds, BetaBounds, Bounds, Budget, FactorRiskModel, GroupRiskShareCap, HierarchyReport,
-                    LevelReport, Problem, RiskCap, RiskTerm, SoftSpec, SolverSettings, Turnover, Universe, load_workspace,
-                    save_workspace, solve)
+from opoise import (
+    Asset,
+    AssetBounds,
+    BetaBounds,
+    Bounds,
+    Budget,
+    FactorRiskModel,
+    GroupRiskShareCap,
+    HierarchyReport,
+    LevelReport,
+    Problem,
+    RiskCap,
+    RiskTerm,
+    SoftSpec,
+    SolverSettings,
+    Turnover,
+    Universe,
+    load_workspace,
+    save_workspace,
+    solve,
+)
 
 OSQP = SolverSettings(solver="OSQP", solver_options={"eps_abs": 1e-10, "eps_rel": 1e-10, "max_iter": 200000, "polish": True})
 IDS = DATA.universe.ids()
@@ -194,7 +212,7 @@ def test_h8_osqp():
 
 
 def failing_on(monkeypatch, call_number):
-    import opoise.hierarchy as hierarchy
+    from opoise import hierarchy
 
     real = hierarchy.run
     calls = []

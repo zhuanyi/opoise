@@ -1,8 +1,8 @@
 import numpy as np
 import pytest
+from helpers import BENCH, BETA, DATA, IDS, SIGMA, W_MV, B, F, as_dict, problem
 
 from opoise import Asset, Problem, RiskTerm, Universe, predicted_beta, risk_report
-from helpers import B, BENCH, BETA, DATA, F, IDS, SIGMA, W_MV, as_dict, problem
 
 P = problem([RiskTerm(aversion=1.0)])
 RNG_W = np.random.default_rng(123).normal(0.0, 0.1, len(IDS))

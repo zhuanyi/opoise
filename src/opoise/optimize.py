@@ -18,7 +18,7 @@ import numpy as np
 
 from .compiler import CompiledProblem, Row, compile_problem, row_duals, run
 from .constraints import ConstraintBase
-from .diagnostics import risk_report
+from .diagnostics import alpha_report, risk_report
 from .errors import OpoiseError, SolverCapabilityError, SolverNotAvailableError
 from .infeasibility import find_conflict
 from .models import Problem
@@ -200,6 +200,7 @@ def _optimal_result(
         binding=[report.row for report in reports if report.binding],
         relaxed=[report.row for report in reports if report.mode != "hard" and report.violated],
         penalty=float(sum(report.penalty for report in reports)),
+        alpha=alpha_report(problem, weights),
     )
     return Result(
         status=status,
@@ -217,7 +218,7 @@ def solve(problem: Problem) -> Result:
     """Solve a problem and return its weights, diagnostics and status.
 
     The solver is chosen by the problem settings. A solver that is not
-    installed, or OSQP asked for a problem with second-order cone rows, raises
+    installed, or OSQP asked for a problem with second-order cone rows or a cone objective term, raises
     because they are configuration errors; an infeasible, unbounded or failed
     solve is a status with a message and no portfolio.
 
@@ -239,9 +240,10 @@ def solve(problem: Problem) -> Result:
         If the requested solver is not installed ("solver {name} is not
         installed (installed: [...])").
     SolverCapabilityError
-        If the solver is OSQP and the problem has cone rows ("OSQP solves QPs
-        only; ..."), or if the problem has a share-of-risk cap and the solver
-        is OSQP ("OSQP solves QPs only; the share-of-risk subproblems ...").
+        If the solver is OSQP and the problem has cone rows or a cone objective
+        term ("OSQP solves QPs only; ..."), or if the problem has a
+        share-of-risk cap and the solver is OSQP ("OSQP solves QPs only; the
+        share-of-risk subproblems ...").
 
     Notes
     -----
@@ -294,7 +296,8 @@ def solve(problem: Problem) -> Result:
     compiled = compile_problem(problem)
     if settings.solver == "OSQP" and not compiled.cvx.is_qp():
         raise SolverCapabilityError(
-            "OSQP solves QPs only; this problem has cone rows (risk_cap or group_risk_cap); "
+            "OSQP solves QPs only; this problem has cone rows (risk_cap or group_risk_cap) "
+            "or a cone objective term (alpha_uncertainty); "
             "use CLARABEL, SCS or MOSEK"
         )
     raw, seconds, error = run(compiled.cvx, settings)

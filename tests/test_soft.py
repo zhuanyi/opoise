@@ -3,12 +3,30 @@ import json
 
 import pytest
 import yaml
+from helpers import DATA, TIGHT, W_MV, problem, row, te
 from pydantic import ValidationError
 
-from helpers import DATA, TIGHT, W_MV, problem, row, te
-from opoise import (Asset, AssetBounds, BetaBounds, Bounds, Budget, FactorRiskModel, GroupRiskShareCap, Problem,
-                    RiskCap, RiskTerm, SoftSpec, SolverSettings, Turnover, Universe, WorkspaceFormatError,
-                    compile_problem, load_workspace, save_workspace, solve)
+from opoise import (
+    Asset,
+    AssetBounds,
+    BetaBounds,
+    Bounds,
+    Budget,
+    FactorRiskModel,
+    GroupRiskShareCap,
+    Problem,
+    RiskCap,
+    RiskTerm,
+    SoftSpec,
+    SolverSettings,
+    Turnover,
+    Universe,
+    WorkspaceFormatError,
+    compile_problem,
+    load_workspace,
+    save_workspace,
+    solve,
+)
 from opoise.soft import penalty_value
 from opoise.workspace import SUPPORTED_SCHEMA_VERSIONS
 
