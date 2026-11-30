@@ -465,7 +465,8 @@ class Problem(BaseModel):
         term <i> (epo) already contains the alpha; remove the alpha term". An
         ``AlphaUncertaintyTerm`` with ``omega="signal"`` while
         ``problem.alpha.uncertainty`` is ``None`` raises "objective term <i>
-        (<type>) omega 'signal' requires alpha.uncertainty".
+        (<type>) omega 'signal' requires alpha.uncertainty; use
+        omega="diagonal" or "risk" if the signal has no standard errors".
     """
 
     model_config = _CONFIG
@@ -539,7 +540,10 @@ class Problem(BaseModel):
             if getattr(term, "anchor", "none") == "benchmark" and self.benchmark is None:
                 raise ValueError(f"objective term {index} ({term.type}) anchor 'benchmark' requires a benchmark")
             if getattr(term, "omega", None) == "signal" and self.alpha is not None and self.alpha.uncertainty is None:
-                raise ValueError(f"objective term {index} ({term.type}) omega 'signal' requires alpha.uncertainty")
+                raise ValueError(
+                    f"objective term {index} ({term.type}) omega 'signal' requires alpha.uncertainty; "
+                    'use omega="diagonal" or "risk" if the signal has no standard errors'
+                )
         epo = [index for index, term in enumerate(self.objective) if term.type == "epo"]
         if epo and any(term.type == "alpha" for term in self.objective):
             raise ValueError(f"objective term {epo[0]} (epo) already contains the alpha; remove the alpha term")

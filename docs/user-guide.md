@@ -872,16 +872,18 @@ allowed (the closed forms then no longer apply).
 `shrinkage` ($\theta$) is the caller's choice: the paper's tests use values in
 the 0.5–0.9 range and tune $\theta$ out of sample. Start near 0.75 and move
 toward 0 only when you have a well-conditioned covariance estimate and a reason
-to trust it.
+to trust it. This is the return-uncertainty shrinkage (PBL's $w$), not a
+covariance-estimation shrinkage.
 
 ### Robust alpha
 
 `AlphaUncertaintyTerm` adds a worst-case penalty for alpha uncertainty. The
 term is $\kappa\,\|\Omega^{1/2}(w - a)\|_2$, where $\kappa$ is `kappa`, $a$ is
 the anchor, and $\Omega$ is the uncertainty shape (`omega`). With
-`omega="signal"` (default), $\Omega = \mathrm{diag}(\sigma_\alpha^2)$ from the
-per-asset standard errors in `AlphaSignal.uncertainty`; with `omega="diagonal"`,
-$\Omega = V = \mathrm{diag}(\Sigma)$; with `omega="risk"`, $\Omega = \Sigma$.
+`omega="diagonal"` (default), $\Omega = V = \mathrm{diag}(\Sigma)$;
+with `omega="signal"`, $\Omega = \mathrm{diag}(\sigma_\alpha^2)$ from the
+per-asset standard errors in `AlphaSignal.uncertainty`;
+with `omega="risk"`, $\Omega = \Sigma$.
 
 ```python
 from opoise import AlphaSignal, AlphaTerm, AlphaUncertaintyTerm, Budget, Problem, RiskTerm, solve

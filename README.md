@@ -4,7 +4,7 @@
 
 Opoise is a convex portfolio construction engine built on [cvxpy](https://www.cvxpy.org/): you describe a portfolio problem declaratively (universe, factor risk model, objective, constraints), and the engine compiles it to a DCP conic program, solves it with an open-source solver and returns weights with a risk decomposition and a constraint report. The risk model is an input, never estimated here: exposures `B`, a factor covariance `F` and specific variance `d`, with `Σ = B F Bᵀ + diag(d)`. Apache-2.0.
 
-Status: version 0.6 (risk objectives, the constraint library including share-of-risk caps, factor-group and weighted risk caps, soft constraints, priority levels, shadow prices, a post-solve minimum-trade filter, workspace files, diagnostics, alpha signals and expected returns, enhanced portfolio optimisation, robust alpha).
+Status: version 0.7 (risk objectives, the constraint library including share-of-risk caps, factor-group and weighted risk caps, soft constraints, priority levels, shadow prices, a post-solve minimum-trade filter, workspace files, diagnostics, alpha signals and expected returns, enhanced portfolio optimisation, robust alpha).
 
 Tested on Python 3.14.4 (Linux aarch64) with the versions pinned in `pyproject.toml` / `uv.lock` only.
 

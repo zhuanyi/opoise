@@ -70,7 +70,7 @@ from .workspace import (
     save_workspace,
 )
 
-__version__ = "0.6.0"
+__version__ = "0.7.0"
 
 _LAZY = {"solve": "optimize", "compile_problem": "compiler", "CompiledProblem": "compiler"}
 """Public names that need cvxpy, and the module that defines them."""

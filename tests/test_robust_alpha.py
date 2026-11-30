@@ -204,11 +204,14 @@ def test_robust_class():
 def test_robust_omega_signal_requires_uncertainty():
     """R8 (case 1): omega=signal without uncertainty → error."""
     sig_no_unc = AlphaSignal(values=as_dict(ALPHA))
-    msg = "objective term 2 (alpha_uncertainty) omega 'signal' requires alpha.uncertainty"
+    msg = (
+        "objective term 2 (alpha_uncertainty) omega 'signal' requires alpha.uncertainty; "
+        'use omega="diagonal" or "risk" if the signal has no standard errors'
+    )
     with pytest.raises(ValidationError, match=re.escape(msg)):
         problem(
             [AlphaTerm(), RiskTerm(aversion=LAM),
-             AlphaUncertaintyTerm(kappa=0.1)],
+             AlphaUncertaintyTerm(kappa=0.1, omega="signal")],
             alpha=sig_no_unc,
         )
 
@@ -288,7 +291,7 @@ def test_robust_scale():
     p = Problem(
         universe=data.universe, risk_model=data.risk_model,
         objective=[AlphaTerm(), RiskTerm(aversion=LAM),
-                   AlphaUncertaintyTerm(kappa=1.0)],
+                   AlphaUncertaintyTerm(kappa=1.0, omega="signal")],
         constraints=[Budget(name="budget"), AssetBounds(name="long_only", lower=0.0),
                      RiskCap(name="te", active=True, limit=0.03)],
         benchmark=data.benchmark, alpha=sig,
@@ -301,7 +304,7 @@ def test_robust_dispatch_and_dump():
     """R12: dispatch and dump."""
     p = problem(
         [AlphaTerm(), RiskTerm(aversion=LAM),
-         {"type": "alpha_uncertainty", "kappa": 0.5}],
+         {"type": "alpha_uncertainty", "kappa": 0.5, "omega": "signal"}],
         alpha=SIG,
     )
     assert isinstance(p.objective[2], AlphaUncertaintyTerm)
@@ -323,3 +326,44 @@ def test_robust_signal_benchmark():
     residual = 2 * LAM * SIGMA @ w - ALPHA + 0.5 * SD**2 * (w - BENCH) / sd_wb
     assert np.max(np.abs(residual)) < 1e-6
     assert r.diagnostics.alpha.active_uncertainty == pytest.approx(0.003067759442, abs=1e-9)
+
+
+def test_robust_default_omega_is_diagonal():
+    """R14 (WP11d): AlphaUncertaintyTerm default omega is 'diagonal'."""
+    t = AlphaUncertaintyTerm(kappa=0.1)
+    assert t.omega == "diagonal"
+
+
+def test_robust_default_omega_bare_alpha_solves():
+    """R14 (WP11d): default omega works on a bare alpha (no uncertainty) and matches explicit."""
+    sig_bare = AlphaSignal(values=as_dict(ALPHA))
+    p_default = problem(
+        [AlphaTerm(), RiskTerm(aversion=LAM),
+         AlphaUncertaintyTerm(kappa=0.1)],
+        alpha=sig_bare,
+    )
+    r = solve(p_default)
+    assert r.status == "optimal"
+    p_explicit = problem(
+        [AlphaTerm(), RiskTerm(aversion=LAM),
+         AlphaUncertaintyTerm(kappa=0.1, omega="diagonal")],
+        alpha=sig_bare,
+    )
+    r_explicit = solve(p_explicit)
+    assert r_explicit.status == "optimal"
+    np.testing.assert_allclose(weights(r), weights(r_explicit), atol=1e-8)
+
+
+def test_robust_omega_signal_error_message_has_hint():
+    """R14 (WP11d): omega='signal' error message hints at diagonal/risk alternatives."""
+    sig_no_unc = AlphaSignal(values=as_dict(ALPHA))
+    msg = (
+        "objective term 2 (alpha_uncertainty) omega 'signal' requires alpha.uncertainty; "
+        'use omega="diagonal" or "risk" if the signal has no standard errors'
+    )
+    with pytest.raises(ValidationError, match=re.escape(msg)):
+        problem(
+            [AlphaTerm(), RiskTerm(aversion=LAM),
+             AlphaUncertaintyTerm(kappa=0.1, omega="signal")],
+            alpha=sig_no_unc,
+        )

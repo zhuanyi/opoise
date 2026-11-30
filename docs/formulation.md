@@ -187,7 +187,10 @@ Fields: `type` (constant "epo"), `aversion` (strictly positive), `shrinkage`
 (in $[0, 1]$), `anchor` (one of "none", "benchmark", "initial"; default "none"),
 `scale` (strictly positive, default 1.0). Enhanced portfolio optimisation
 objective from Pedersen, Babu & Levine (2021): shrinks all correlations toward
-zero by $\theta$ and optionally pulls the portfolio toward an anchor $a$. Let
+zero by $\theta$ and optionally pulls the portfolio toward an anchor $a$.
+Here $\theta$ is PBL's EPO shrinkage $w$ toward a diagonal correlation matrix
+(typical values 0.5–0.9; PBL report ~0.75 as typical); it is not a
+Ledoit–Wolf covariance shrinkage intensity (usually 0.05–0.3). Let
 $\lambda$ be `aversion`, $\theta$ be `shrinkage`, $s = \mathrm{scale} \cdot \alpha$
 the scaled signal, $V = \mathrm{diag}(\Sigma)$, and $\Sigma_\theta = (1-\theta)\Sigma + \theta V$
 the shrunk covariance.
@@ -210,9 +213,12 @@ $\theta = 1$ with an anchor is $w = a$; $\theta = 1$ with `anchor="none"` is the
 signal-weighted portfolio $w_i = s_i/(2\lambda V_i)$. Under constraints there is
 no closed form; the term is minimised subject to them. The risk model's $\Sigma$
 is unchanged: risk caps, `RiskTerm`s, risk reports and duals use $\Sigma$, never
-$\Sigma_\theta$. The general unconstrained solutions (Pedersen, Babu & Levine,
-"Enhanced Portfolio Optimization", *Financial Analysts Journal*, Eq. 18 and 20;
-$\gamma = 2\lambda$) are:
+$\Sigma_\theta$. The objective is constructed so that Eq. 18 and Eq. 20 are its unconstrained
+minimisers (verified by matching gradients). Opoise implements PBL Eq. 18 / Eq. 20
+with fixed aversion $\lambda$ ($\gamma = 2\lambda$); the endogenous-$\gamma$
+variant (PBL Eq. 21–22) is not implemented. The general unconstrained solutions
+(Pedersen, Babu & Levine, "Enhanced Portfolio Optimization", *Financial
+Analysts Journal*, Eq. 18 and 20) are:
 
 $$
 w^\star = \Sigma_\theta^{-1}\left[\frac{(1-\theta)\,s}{2\lambda} + \theta\, V\, a\right]
@@ -227,9 +233,10 @@ $$
 ### `AlphaUncertaintyTerm`
 
 Fields: `type` (constant "alpha_uncertainty"), `kappa` (strictly positive),
-`omega` (one of "signal", "diagonal", "risk"; default "signal"), `anchor` (one
+`omega` (one of "diagonal", "signal", "risk"; default "diagonal"), `anchor` (one
 of "none", "benchmark", "initial"; default "none"). Robust alpha: worst-case
-alpha shortfall over an ellipsoidal uncertainty set. Let $\kappa$ be `kappa`,
+alpha over an ellipsoidal uncertainty set (Goldfarb & Iyengar, 2003;
+Ceria & Stubbs, 2006, who default to $\Omega = \Sigma$). Let $\kappa$ be `kappa`,
 $a$ the anchor, and $\Omega$ the uncertainty shape. The uncertainty set is
 $U = \{\mu : \|\Omega^{-1/2}(\mu - s)\|_2 \leq \kappa\}$. The worst-case expected
 active return of $w$ against the anchor is
@@ -245,9 +252,9 @@ How $\Omega$ is supplied (`omega`):
 
 | `omega` | $\Omega$ | $\Omega^{1/2}x$ built as | Meaning of $\kappa$ |
 |---|---|---|---|
-| "signal" | $\mathrm{diag}(\sigma_\alpha^2)$ from `AlphaSignal.uncertainty` | $\sigma_\alpha \circ x$ | Number of standard deviations of the estimate |
-| "diagonal" | $V = \mathrm{diag}(\Sigma)$ | $\sqrt{V} \circ x$ | Alpha noise per unit of asset volatility |
-| "risk" | $\Sigma$ | $\mathrm{risk\_parts}(x, \mathrm{"total"})$ | A Sharpe-ratio haircut |
+| "signal" | $\mathrm{diag}(\sigma_\alpha^2)$ from `AlphaSignal.uncertainty` | $\sigma_\alpha \circ x$ | Number of standard deviations of the estimate (typical $\kappa \approx 1$–3) |
+| "diagonal" | $V = \mathrm{diag}(\Sigma)$ | $\sqrt{V} \circ x$ | Alpha noise per unit of asset volatility ($\kappa$ in alpha-return units) |
+| "risk" | $\Sigma$ | $\mathrm{risk\_parts}(x, \mathrm{"total"})$ | A Sharpe-ratio haircut (cuts the IR by exactly $\kappa$) |
 
 Convexity: second-order cone; OSQP cannot solve it (use Clarabel, SCS or MOSEK).
 

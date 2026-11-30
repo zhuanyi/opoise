@@ -113,8 +113,13 @@ class EpoTerm(ObjectiveBase):
     """Enhanced portfolio optimisation objective.
 
     Shrinks all correlations toward zero by a factor theta, then optionally
-    pulls the portfolio toward an anchor. With anchor "none" the objective is
-    the paper's Eq. (20); with an anchor it is Eq. (18) with Lambda = lambda V.
+    pulls the portfolio toward an anchor. Theta is PBL's EPO shrinkage w toward
+    a diagonal correlation matrix (typical values 0.5-0.9), not a Ledoit-Wolf
+    covariance shrinkage intensity. With anchor "none" the objective is the
+    paper's Eq. (20); with an anchor it is Eq. (18) with Lambda = lambda V.
+    The objective is constructed so that Eq. (18)/(20) is its unconstrained
+    minimiser. Opoise implements fixed-aversion EPO; the endogenous-gamma
+    variant (PBL Eq. 21-22) is not implemented.
 
     The shrunk covariance is Sigma_theta = (1-theta) Sigma + theta V, where
     V = diag(Sigma). No n x n matrix is formed; the factor structure is kept.
@@ -195,12 +200,12 @@ class EpoTerm(ObjectiveBase):
 
 @OBJECTIVES.register
 class AlphaUncertaintyTerm(ObjectiveBase):
-    """Robust alpha: worst-case alpha shortfall over an ellipsoidal uncertainty set.
+    """Robust alpha: worst-case alpha over an ellipsoidal uncertainty set.
 
     The term is kappa times the L2 norm of Omega^(1/2) (w - anchor), where Omega
-    is the uncertainty shape. With omega="signal", Omega = diag(sigma_alpha^2)
-    from the per-asset standard errors; with omega="diagonal", Omega = V = diag(Sigma);
-    with omega="risk", Omega = Sigma. Convex second-order cone; OSQP cannot solve it.
+    is the uncertainty shape. With omega="diagonal" (default), Omega = V = diag(Sigma);
+    with omega="signal", Omega = diag(sigma_alpha^2) from the per-asset standard
+    errors; with omega="risk", Omega = Sigma. Convex second-order cone; OSQP cannot solve it.
 
     Attributes
     ----------
@@ -210,7 +215,7 @@ class AlphaUncertaintyTerm(ObjectiveBase):
         Strictly positive radius of the uncertainty set. Larger values pull the
         portfolio closer to the anchor.
     omega : str
-        Uncertainty shape: "signal" (default), "diagonal" or "risk".
+        Uncertainty shape: "diagonal" (default), "signal" or "risk".
     anchor : Anchor
         Anchor point: "none" (default), "benchmark" or "initial".
 
@@ -225,20 +230,20 @@ class AlphaUncertaintyTerm(ObjectiveBase):
     >>> sig = AlphaSignal(values={a.id: 0.01 for a in data.universe.assets},
     ...                   uncertainty={a.id: 0.002 for a in data.universe.assets})
     >>> p = Problem(universe=data.universe, risk_model=data.risk_model,
-    ...             objective=[AlphaUncertaintyTerm(kappa=0.5)], alpha=sig)
+    ...             objective=[AlphaUncertaintyTerm(kappa=0.5, omega="signal")], alpha=sig)
     """
 
     category = CATEGORY
     requires_alpha: ClassVar[bool] = True
     type: Literal["alpha_uncertainty"] = "alpha_uncertainty"
     kappa: float = Field(gt=0)
-    omega: Literal["signal", "diagonal", "risk"] = "signal"
+    omega: Literal["signal", "diagonal", "risk"] = "diagonal"
     anchor: Anchor = "none"
 
     def build(self, ctx: CompileContext) -> cp.Expression:
         """Build the robust alpha penalty: kappa * norm(Omega^(1/2) x).
 
-        The penalty is the worst-case alpha shortfall over the uncertainty set
+        The penalty is the worst-case alpha over the uncertainty set
         {mu : ||Omega^{-1/2} (mu - s)||_2 <= kappa}. The expression is a
         second-order cone term.
 

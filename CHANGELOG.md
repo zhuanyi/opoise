@@ -6,6 +6,26 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-11-29
+
+### Changed
+
+- `AlphaUncertaintyTerm.omega` default changed from `"signal"` to `"diagonal"`
+  (Pedersen-Babu-Levine's canonical $\Lambda \propto V$ choice), so
+  `AlphaUncertaintyTerm(kappa=...)` works on an alpha without per-asset
+  standard errors. The `omega="signal"` validation error now hints at the
+  `"diagonal"` and `"risk"` alternatives. Pass `omega="signal"` to keep the
+  previous behaviour.
+
+### Fixed
+
+- Formulation and user-guide docs: disambiguated EPO $\theta$ (PBL's $w$)
+  from Ledoit-Wolf covariance shrinkage; noted that opoise implements
+  fixed-aversion EPO (Eq. 18/20), not the endogenous-$\gamma$ variant
+  (Eq. 21-22); replaced "worst-case alpha shortfall" with "worst-case alpha";
+  added Goldfarb & Iyengar (2003) and Ceria & Stubbs (2006) citations for
+  the robust term; added typical $\kappa$ guidance per `omega` value.
+
 ## [0.6.0] - 2026-11-29
 
 ### Added
