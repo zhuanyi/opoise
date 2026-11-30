@@ -6,6 +6,14 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-11-30
+
+### Fixed
+
+- Solver-reference assertions in the cost-curve and market-impact suites now
+  use a `1e-6` tolerance instead of `1e-9`/`1e-8`, so the suite passes on
+  x86-64 as well as aarch64. Tests only: no library behaviour change.
+
 ## [0.8.0] - 2026-11-30
 
 ### Added
