@@ -94,7 +94,10 @@ risk (the sector contributions sum to the total).
 
 ## Documentation
 
-The documentation lives in the repository and is readable as plain Markdown:
+Hosted at <https://zhuanyi.github.io/opoise/> (built from `docs/` on every push
+to main and on version tags).
+
+The source also lives in the repository and is readable as plain Markdown:
 
 - [`docs/`](docs/) - the site source: concepts, formulation, the user guide,
   the generated API reference and the changelog. Start at
@@ -113,7 +116,7 @@ uv run mkdocs build --strict
 
 The strict build turns every warning (a broken link, a malformed docstring
 section, a page missing from the nav) into a failure. The rendered site is
-written to `site/`, which is gitignored; nothing hosts it yet.
+written to `site/`, which is gitignored.
 
 ## Testing
 

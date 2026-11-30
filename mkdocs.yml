@@ -1,4 +1,8 @@
 site_name: Opoise
+site_url: https://zhuanyi.github.io/opoise/
+repo_url: https://github.com/zhuanyi/opoise
+repo_name: zhuanyi/opoise
+edit_uri: edit/main/docs/
 site_description: Convex portfolio construction engine on cvxpy
 docs_dir: docs
 theme:
