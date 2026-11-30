@@ -567,6 +567,121 @@ infeasibility. The reported row value and `result.sca.shares` are the true
 shares of the final weights, never the approximation. Every subproblem has a
 convex quadratic constraint and is not a QP, so OSQP refuses the problem.
 
+## Transaction costs
+
+A trade is $t = w - w_0$, the change from the initial holdings. Costs are
+fractions of NAV, one-off: a linear cost of 0.001 (10 bp) on a trade of 0.05
+of NAV costs 0.00005 of NAV. Alpha and risk are per horizon; the cost is paid
+once. `TransactionCostTerm.scale` amortises: for an annual alpha and an
+expected holding period of $h$ horizons, $\mathrm{scale} = 1/h$ (Grinold &
+Kahn 1999, ch. 14). Default 1.0 charges the full cost against one horizon.
+
+The per-asset cost is
+
+$$
+\mathrm{cost}_i(t_i) = b_i\,t_i^+ + s_i\,t_i^- + k_i\,|t_i|^p + C_i(|t_i|)
+$$
+
+with $b_i$ the buy cost, $s_i$ the sell cost, $k_i$ the impact coefficient
+and $p$ the impact power (1.5 or 2.0, dimensionless); $b_i$, $s_i$ and $k_i$
+are fractions of NAV. $C_i(|t_i|)$ is the piecewise-linear curve cost
+(see [Piecewise-linear cost curves](#piecewise-linear-cost-curves)). Typical values
+for $b_i$ and $s_i$ are 0.0002-0.003 for liquid equities (half-spread +
+commission + fees). The impact coefficient $k_i$ is typically 0.07 for
+$\sigma = 2\%/\text{day}$, ADV \$50m, $\eta = 0.8$, NAV \$1bn (from
+`square_root_impact`). The total cost is $\sum_i \mathrm{cost}_i(t_i)$.
+
+With linear costs the KKT conditions of
+$\min -\alpha^\top w + \lambda\,w^\top\Sigma\,w + \sum_i \mathrm{cost}_i(w_i - w_{0i})$
+are $g_i = b_i$ if $t_i > 0$, $g_i = -s_i$ if $t_i < 0$, and
+$-s_i \le g_i \le b_i$ if $t_i = 0$, where $g = \alpha - 2\lambda\Sigma w$
+(Grinold & Kahn 1999, Eq. 14.8): an asset is traded only when its marginal
+value of trading exceeds its cost. One asset, no constraints: buy to
+$(\alpha - b)/(2\lambda\sigma^2)$ if $\alpha - 2\lambda\sigma^2 w_0 > b$, sell
+to $(\alpha + s)/(2\lambda\sigma^2)$ if $< -s$, else hold $w_0$. The band
+produces exact zeros, unlike any smooth penalty.
+
+### Market impact
+
+The square-root law (Grinold & Kahn 1999, Eq. 16.4) states that the dollar
+cost of trading $Q$ currency units is $\eta\,\sigma\,\sqrt{Q/\mathit{ADV}}\,Q$,
+so "the total cost grows as the 3/2 power of the trade". With $t = Q/V$ ($V$
+the portfolio value) the NAV-fraction cost is $k\,|t|^{3/2}$, where
+$k = \eta\,\sigma\,\sqrt{V/\mathit{ADV}}$ ($\sigma$ daily volatility as a
+fraction, $\mathit{ADV}$ and $V$ in the same currency). `square_root_impact`
+computes $k$ from $\sigma$, $\mathit{ADV}$, $V$ and $\eta$; $\eta \approx 1$
+is Grinold & Kahn's rule of thumb "it costs roughly one day's volatility to
+trade one day's volume".
+
+With $p = 3/2$ the impact term $k\,|t|^{3/2}$ is a 3-D power cone
+$(x, y, z): x^{2/3} y^{1/3} \ge |z|$ after cvxpy's canonicalisation
+(`approx=False`), so the problem is a cone program; OSQP cannot solve it
+(use Clarabel, SCS or MOSEK). With $p = 2$ the impact is quadratic, so the
+term is a QP (OSQP accepts it) but a capped quadratic impact is a cone row
+(OSQP refuses it).
+
+### Piecewise-linear cost curves
+
+A convex curve with breakpoints $0 = s_0 < s_1 < \ldots$ and non-decreasing
+marginals $m_0 \le m_1 \le \ldots$ is
+
+$$
+C(u) = m_0\,u + \sum_{j\ge 1} (m_j - m_{j-1})\,(u - s_j)^+
+$$
+
+(hinge form, each coefficient $\ge 0$, so convex in $u$ and, composed with
+$u = |t|$, convex in $t$). Grinold & Kahn (1999, ch. 16) suggests
+approximating the square-root law by a piecewise-linear curve in the region
+of expected trade sizes, which keeps the problem a QP.
+
+A non-convex curve is accepted and replaced by its lower convex envelope
+$\hat{C} = \sup\{\text{convex } g \le C \text{ on } [0, \infty)\}$ for the
+solve. The envelope is again piecewise linear with vertices among the
+breakpoints and final slope $m_{\text{last}}$. The model keeps the curve as
+given so dumps round-trip; `CostReport.convexified` lists the assets whose
+curve was replaced, and `envelope_gap` quantifies the distortion at the
+reported trades ($\ge 0$, None when nothing was convexified).
+
+### Choosing a cost model
+
+- **Linear** (`buy`/`sell`): spread and commission. LP-compatible.
+- **Curve** (`curve`): a fitted piecewise-linear cost curve. Keeps the
+  problem a QP when convex. Use when you have a fitted curve or want to
+  approximate a non-linear cost.
+- **3/2 impact** (`impact` with `impact_power=1.5`): the square-root law.
+  Cone program; use when the square-root law is the cost model.
+- **Quadratic impact** (`impact` with `impact_power=2.0`): QP approximation
+  of the square-root law. Use when you need a QP.
+
+### `TransactionCostTerm`
+
+Fields: `scale` (greater than 0, default 1.0).
+
+$$
+\mathrm{scale}\cdot\sum_i \big(b_i\,t_i^+ + s_i\,t_i^- + k_i\,|t_i|^p + C_i(|t_i|)\big)
+$$
+
+Convexity: convex piecewise linear (LP epigraph) for linear costs; with
+a convex curve the term is LP/QP-compatible; with $p = 2$ the term is a QP
+(OSQP accepts it) but a capped quadratic impact is a cone row (OSQP refuses
+it); with $p = 3/2$ a cone term; OSQP cannot solve it (use Clarabel, SCS or
+MOSEK).
+
+### `TransactionCostCap`
+
+Fields: `limit` (at least 0).
+
+$$
+\sum_i \mathrm{cost}_i(t_i) \le L
+$$
+
+Convexity: convex; an LP row for linear and curve costs, a cone row with
+market impact.
+
+The dual of a binding cap is the sensitivity of the objective to the limit
+($\partial f^*/\partial L$, $\le 0$ when binding). With buy = sell = 1 the cap
+is equivalent to a `Turnover` constraint with the same limit.
+
 ## Soft constraints and priorities
 
 ### Soft constraints

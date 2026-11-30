@@ -13,9 +13,9 @@ from collections.abc import Mapping
 import numpy as np
 
 from .models import UNASSIGNED, Problem
-from .result import AlphaReport, RiskReport
+from .result import AlphaReport, CostReport, RiskReport
 
-__all__ = ["UNASSIGNED", "alpha_report", "beta_vector", "predicted_beta", "risk_report"]
+__all__ = ["UNASSIGNED", "alpha_report", "beta_vector", "cost_report", "predicted_beta", "risk_report"]
 
 
 def _universe_arrays(problem: Problem) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -120,6 +120,104 @@ def alpha_report(problem: Problem, weights: Mapping[str, float]) -> AlphaReport 
         by_asset=by_asset,
         uncertainty=uncertainty,
         active_uncertainty=active_uncertainty,
+    )
+
+
+def cost_report(problem: Problem, weights: Mapping[str, float]) -> CostReport | None:
+    """Return the transaction cost of a portfolio's trades against the initial holdings.
+
+    The report carries the unscaled cost (the solver priced it), so a term
+    with scale != 1 contributes scale * total to the objective. Returns None
+    when the problem has no transaction cost model.
+
+    Parameters
+    ----------
+    problem : Problem
+        Supplies the universe order, the transaction cost model and the
+        initial holdings.
+    weights : mapping of str to float
+        Portfolio weights as fractions of NAV, keyed by asset id; assets
+        missing from the mapping have weight zero.
+
+    Returns
+    -------
+    CostReport or None
+        Total, linear, impact and per-asset cost of the trades, or None when the
+        problem has no transaction cost model.
+
+    Raises
+    ------
+    ValueError
+        If a key of weights is not an asset of the universe ("weights: unknown
+        asset '<id>'").
+
+    Examples
+    --------
+    >>> from opoise import (AssetCost, Problem, RiskTerm, TransactionCostModel,
+    ...                     TransactionCostTerm, cost_report, synthetic_data)
+    >>> data = synthetic_data()
+    >>> costs = TransactionCostModel(default=AssetCost(buy=0.001, sell=0.002))
+    >>> problem = Problem(universe=data.universe, risk_model=data.risk_model,
+    ...                   objective=[RiskTerm(aversion=1.0), TransactionCostTerm()],
+    ...                   transaction_costs=costs)
+    >>> report = cost_report(problem, data.benchmark)
+    >>> report is not None and report.total >= 0
+    True
+    """
+    if problem.transaction_costs is None:
+        return None
+    w = _weight_vector(problem, weights)
+    ids = problem.universe.ids()
+    holdings = np.fromiter(
+        (problem.initial_holdings.get(asset_id, 0.0) for asset_id in ids),
+        dtype=float,
+        count=len(ids),
+    )
+    trades = w - holdings
+    from .costs import curve_cost, is_convex, lower_convex_envelope
+    by_asset_values = np.zeros(len(ids), dtype=float)
+    linear_total = 0.0
+    impact_total = 0.0
+    curve_total_env = 0.0
+    curve_total_raw = 0.0
+    convexified: list[str] = []
+    p = problem.transaction_costs.impact_power
+    for i, asset_id in enumerate(ids):
+        asset_cost = problem.transaction_costs.per_asset.get(
+            asset_id, problem.transaction_costs.default
+        )
+        trade = trades[i]
+        lin = 0.0
+        if trade > 0:
+            lin = asset_cost.buy * trade
+        elif trade < 0:
+            lin = asset_cost.sell * (-trade)
+        imp = asset_cost.impact * abs(trade) ** p
+        cur_env = 0.0
+        cur_raw = 0.0
+        if asset_cost.curve is not None:
+            abs_trade = abs(trade)
+            cur_raw = float(curve_cost(asset_cost.curve, abs_trade))
+            if not is_convex(asset_cost.curve):
+                convexified.append(asset_id)
+                env = lower_convex_envelope(asset_cost.curve)
+                cur_env = float(curve_cost(env, abs_trade))
+            else:
+                cur_env = cur_raw
+        by_asset_values[i] = lin + imp + cur_env
+        linear_total += lin
+        impact_total += imp
+        curve_total_env += cur_env
+        curve_total_raw += cur_raw
+    total = float(np.sum(by_asset_values))
+    linear = linear_total
+    by_asset = {asset_id: float(value) for asset_id, value in zip(ids, by_asset_values)}
+    envelope_gap: float | None = None
+    if convexified:
+        envelope_gap = max(0.0, curve_total_raw - curve_total_env)
+    return CostReport(
+        total=total, linear=linear, impact=impact_total, curve=curve_total_env,
+        by_asset=by_asset, convexified=convexified, envelope_gap=envelope_gap,
     )
 
 

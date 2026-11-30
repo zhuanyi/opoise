@@ -1,4 +1,4 @@
-"""Risk model and alpha providers: the protocols data sources implement.
+"""Risk model, alpha and transaction cost providers: the protocols data sources implement.
 
 The package defines the protocols only; the package never fetches data. An
 adapter maps the provider's ids and units onto FactorRiskModel or
@@ -12,6 +12,7 @@ from datetime import date
 from typing import Protocol, runtime_checkable
 
 from .alpha import AlphaSignal
+from .costs import TransactionCostModel
 from .models import FactorRiskModel
 
 
@@ -72,5 +73,35 @@ class AlphaProvider(Protocol):
         -------
         AlphaSignal
             The validated signal, with units consistent with the risk model.
+        """
+        ...
+
+
+@runtime_checkable
+class TransactionCostProvider(Protocol):
+    """Supply a transaction cost model for a set of assets at a date.
+
+    Implement this protocol to connect the engine to a cost data source. The
+    adapter returns a declarative model covering exactly the requested ids
+    (per_asset entries, or a default), in NAV-fraction units for the portfolio
+    the problem describes; the engine never fetches data. It is checked
+    structurally: any object with a matching transaction_costs method is
+    accepted.
+    """
+
+    def transaction_costs(self, asset_ids: Sequence[str], as_of: date) -> TransactionCostModel:
+        """Return the transaction cost model for the assets as of the given date.
+
+        Parameters
+        ----------
+        asset_ids : sequence of str
+            Universe ids to cover; the model should name exactly these ids.
+        as_of : datetime.date
+            Observation date of the model.
+
+        Returns
+        -------
+        TransactionCostModel
+            The validated model, with costs in fractions of NAV.
         """
         ...

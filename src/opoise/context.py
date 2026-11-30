@@ -74,6 +74,26 @@ class CompileContext:
     alpha_sd : numpy.ndarray or None
         Per-asset standard errors in universe order; None without an
         uncertainty block on the signal.
+    cost_buy : numpy.ndarray or None
+        Per-asset linear buy cost in universe order; None without a
+        transaction cost model.
+    cost_sell : numpy.ndarray or None
+        Per-asset linear sell cost in universe order; None without a
+        transaction cost model.
+    cost_impact : numpy.ndarray or None
+        Per-asset market impact coefficient k in universe order; None without
+        a transaction cost model.
+    impact_power : float or None
+        Exponent of the market impact term (1.5 or 2.0); None without a
+        transaction cost model.
+    cost_curves : dict of int to list of (float, float) or None
+        Per-asset piecewise-linear cost curve envelopes, keyed by universe
+        position; only assets with a curve are present (so ``{}`` when no
+        asset has a curve). None without a transaction cost model.
+    convexified : list of str or None
+        Asset ids whose curve was not convex and was replaced by its lower
+        convex envelope, in universe order (so ``[]`` when no curve was
+        convexified). None without a transaction cost model.
 
     Parameters
     ----------
@@ -111,6 +131,13 @@ class CompileContext:
     variance: np.ndarray
     alpha: np.ndarray | None
     alpha_sd: np.ndarray | None
+    cost_buy: np.ndarray | None
+    cost_sell: np.ndarray | None
+    cost_impact: np.ndarray | None
+    impact_power: float | None
+    cost_curves: dict[int, list[tuple[float, float]]] | None
+    convexified: list[str] | None
+    _transaction_cost_cache: cp.Expression | None
 
     def __init__(self, problem: Problem, w_ref: np.ndarray | None = None) -> None:
         """Slice the problem's data and create the weight variable.
@@ -170,6 +197,39 @@ class CompileContext:
                 )
             )
         self.w = cp.Variable(self.n, name="w")
+        costs = problem.transaction_costs
+        if costs is None:
+            self.cost_buy = None
+            self.cost_sell = None
+            self.cost_impact = None
+            self.impact_power = None
+            self.cost_curves = None
+            self.convexified = None
+        else:
+            from .costs import is_convex, lower_convex_envelope
+            buy_arr = np.zeros(self.n, dtype=float)
+            sell_arr = np.zeros(self.n, dtype=float)
+            impact_arr = np.zeros(self.n, dtype=float)
+            cost_curves: dict[int, list[tuple[float, float]]] = {}
+            convexified: list[str] = []
+            for i, asset_id in enumerate(self.ids):
+                asset_cost = costs.per_asset.get(asset_id, costs.default)
+                buy_arr[i] = asset_cost.buy
+                sell_arr[i] = asset_cost.sell
+                impact_arr[i] = asset_cost.impact
+                if asset_cost.curve is not None:
+                    if not is_convex(asset_cost.curve):
+                        convexified.append(asset_id)
+                        cost_curves[i] = lower_convex_envelope(asset_cost.curve)
+                    else:
+                        cost_curves[i] = list(asset_cost.curve)
+            self.cost_buy = buy_arr
+            self.cost_sell = sell_arr
+            self.cost_impact = impact_arr
+            self.impact_power = costs.impact_power
+            self.cost_curves = cost_curves
+            self.convexified = convexified
+        self._transaction_cost_cache = None
 
     def x(self, active: bool) -> cp.Expression:
         """Return the weights or the active weights.
@@ -306,3 +366,65 @@ class CompileContext:
             dtype=float,
             count=self.n,
         )
+
+    def transaction_cost(self) -> cp.Expression:
+        """Total transaction cost of the trades w - w0: a scalar convex expression.
+
+        The expression is built once and cached. With no cost model or all-zero
+        costs it returns cp.Constant(0.0), which the compiler's term and row
+        checks accept.
+
+        Returns
+        -------
+        cvxpy.Expression
+            Scalar convex expression of the total transaction cost (linear,
+            impact and curve parts).
+        """
+        if self._transaction_cost_cache is not None:
+            return self._transaction_cost_cache
+        if self.cost_buy is None:
+            expr = cp.Constant(0.0)
+        else:
+            t = self.w - self.w0
+            parts = []
+            if self.cost_buy.any():
+                parts.append(self.cost_buy @ cp.pos(t))
+            if self.cost_sell.any():
+                parts.append(self.cost_sell @ cp.neg(t))
+            if self.cost_impact is not None and self.cost_impact.any():
+                sel = np.flatnonzero(self.cost_impact)
+                k = self.cost_impact[sel]
+                if self.impact_power == 2.0:
+                    parts.append(cp.sum(cp.multiply(k, cp.square(t[sel]))))
+                else:
+                    parts.append(k @ cp.power(cp.abs(t[sel]), 1.5, approx=False))
+            # Hinge-form curve part: m0 @ |t| + delta @ pos(|t|[rows] - breaks)
+            if self.cost_curves:
+                m0 = np.zeros(self.n, dtype=float)
+                rows: list[int] = []
+                brk: list[float] = []
+                dlt: list[float] = []
+                for pos, curve in self.cost_curves.items():
+                    u = np.array([p[0] for p in curve], dtype=float)
+                    m = np.array([p[1] for p in curve], dtype=float)
+                    m0[pos] = m[0]
+                    breaks = u[1:]
+                    deltas = np.diff(m)
+                    keep = deltas > 0
+                    for bi, di in zip(breaks[keep], deltas[keep]):
+                        rows.append(pos)
+                        brk.append(float(bi))
+                        dlt.append(float(di))
+                if m0.any():
+                    parts.append(m0 @ cp.abs(t))
+                if rows:
+                    rows_arr = np.array(rows, dtype=int)
+                    brk_arr = np.array(brk, dtype=float)
+                    dlt_arr = np.array(dlt, dtype=float)
+                    parts.append(dlt_arr @ cp.pos(cp.abs(t)[rows_arr] - brk_arr))
+            if not parts:
+                expr = cp.Constant(0.0)
+            else:
+                expr = cp.sum(cp.hstack(parts))
+        self._transaction_cost_cache = expr
+        return expr

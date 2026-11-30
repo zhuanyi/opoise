@@ -47,7 +47,7 @@ def test_every_constraint_and_objective_term_has_a_formulation_entry():
     from pydantic import BaseModel
     names = public_classes(constraints, BaseModel) + public_classes(objectives, BaseModel)
     names = [n for n in names if n not in ("Bounds", "ConstraintBase", "ObjectiveBase")]
-    assert {"Budget", "GroupRiskShareCap", "RiskTerm", "GroupRiskCap"} <= set(names) and len(names) == 15
+    assert {"Budget", "GroupRiskShareCap", "RiskTerm", "GroupRiskCap"} <= set(names) and len(names) == 17
     body = text("formulation.md")
     sections = re.split(r"^### ", body, flags=re.MULTILINE)[1:]
     for n in names:

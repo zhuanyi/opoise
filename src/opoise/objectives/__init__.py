@@ -16,6 +16,7 @@ from pydantic import SerializeAsAny
 from ..registry import Category, categories, register_category, unregister_category
 from .alpha import AlphaTerm, AlphaUncertaintyTerm, EpoTerm
 from .base import OBJECTIVES, ObjectiveBase
+from .cost import TransactionCostTerm
 from .risk import RiskTerm
 
 
@@ -110,6 +111,7 @@ __all__ = [
     "ObjectiveBase",
     "ObjectiveTerm",
     "RiskTerm",
+    "TransactionCostTerm",
     "categories",
     "objective_types",
     "register_category",

@@ -16,6 +16,7 @@ from pydantic import SerializeAsAny
 from ..registry import Category, categories, register_category, unregister_category
 from .base import CONSTRAINTS, NAME, Bounds, ConstraintBase
 from .budget import Budget
+from .cost import TransactionCostCap
 from .exposure import BetaBounds, FactorExposureBounds
 from .holding import AssetBounds, GroupBounds
 from .linear import LinearBounds
@@ -123,6 +124,7 @@ __all__ = [
     "LinearBounds",
     "RiskCap",
     "TradeBounds",
+    "TransactionCostCap",
     "Turnover",
     "categories",
     "constraint_types",

@@ -6,6 +6,41 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-11-30
+
+### Added
+
+- Transaction cost model: `AssetCost` (per-asset linear buy/sell costs),
+  `TransactionCostModel` (default + per-asset overrides), `spread_commission`
+  helper. `Problem.transaction_costs` carries the model; `TransactionCostTerm`
+  charges `scale * cost(w - w0)` in the objective; `CostReport` on
+  `result.diagnostics.costs` and the numpy function `cost_report` measure the
+  cost of any portfolio. `TransactionCostProvider` protocol for data
+  adapters. Linear costs produce the Grinold & Kahn (1999, ch. 14) no-trade
+  band: an asset is traded only when its marginal value of trading exceeds its
+  cost.
+- `TransactionCostCap` constraint: caps the total transaction cost of the
+  trades at a fraction of NAV. The dual of a binding cap is the sensitivity
+  of the objective to the limit. With buy = sell = 1 the cap is equivalent to
+  a `Turnover` constraint with the same limit.
+- Market impact: `AssetCost.impact` coefficient $k$ in $k\,|t|^p$ with
+  `TransactionCostModel.impact_power` ($1.5$ or $2.0$). `square_root_impact`
+  computes $k$ from daily volatility, ADV and portfolio value (Grinold &
+  Kahn 1999, Eq. 16.4). With $p = 3/2$ the problem is a cone program;
+  with $p = 2$ it is a QP as a term but a cone row when capped.
+- Piecewise-linear cost curves: `AssetCost.curve` as a list of (trade size,
+  marginal cost) points. `curve_cost`, `is_convex` and `lower_convex_envelope`
+  helpers. A non-convex curve is replaced by its lower convex envelope for
+  the solve and flagged in `CostReport.convexified` with `envelope_gap`
+  quantifying the distortion. Grinold & Kahn (1999, ch. 16) suggests
+  approximating the square-root law by a piecewise-linear curve in the
+  region of expected trade sizes, which keeps the problem a QP.
+
+### Changed
+
+- OSQP capability error message now names the new cone forms: transaction cost
+  cap with market impact and transaction cost with impact_power 1.5.
+
 ## [0.7.0] - 2026-11-29
 
 ### Changed

@@ -39,6 +39,9 @@ class ObjectiveBase(BaseModel):
     requires_alpha: ClassVar[bool] = False
     """True for terms that read the problem's alpha signal; such a term needs problem.alpha."""
 
+    requires_transaction_costs: ClassVar[bool] = False
+    """True for terms that read the problem's transaction cost model; such a term needs problem.transaction_costs."""
+
     def build(self, ctx: CompileContext) -> cp.Expression:
         """Build the term's expression for a compilation context.
 

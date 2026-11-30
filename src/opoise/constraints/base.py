@@ -108,6 +108,12 @@ class ConstraintBase(BaseModel):
     and rejects any other type that sets this flag.
     """
 
+    requires_transaction_costs: ClassVar[bool] = False
+    """True for constraints that read the problem's transaction cost model.
+
+    Such a constraint needs ``problem.transaction_costs`` to be set.
+    """
+
     name: str = Field(pattern=NAME)
     soft: SoftSpec | None = Field(default=None, exclude_if=lambda value: value is None)
     priority: int | None = Field(default=None, ge=1, strict=True, exclude_if=lambda value: value is None)

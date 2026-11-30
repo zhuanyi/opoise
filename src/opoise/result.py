@@ -181,6 +181,44 @@ class AlphaReport(BaseModel):
     active_uncertainty: float | None = None
 
 
+class CostReport(BaseModel):
+    """Transaction cost of the trades w - w0.
+
+    The report carries the unscaled cost (the solver priced it), so a term
+    with scale != 1 contributes scale * total to the objective.
+
+    Attributes
+    ----------
+    total : float
+        Total cost of the trades, fraction of NAV.
+    linear : float
+        Buy/sell part of the cost, fraction of NAV.
+    impact : float
+        Market impact part of the cost, fraction of NAV.
+    curve : float
+        Piecewise-linear curve part of the cost (priced on the envelope),
+        fraction of NAV.
+    by_asset : dict of str to float
+        Cost per asset, universe order; sums to total.
+    convexified : list of str
+        Asset ids whose curve was replaced by its lower convex envelope.
+        Excluded when empty.
+    envelope_gap : float or None
+        Raw-curve cost minus envelope cost at the reported trades (>= 0);
+        None when nothing was convexified.
+    """
+
+    model_config = _CONFIG
+
+    total: float
+    linear: float
+    impact: float = 0.0
+    curve: float = 0.0
+    by_asset: dict[str, float]
+    convexified: list[str] = Field(default=[], exclude_if=lambda value: not value)
+    envelope_gap: float | None = Field(default=None, exclude_if=lambda value: value is None)
+
+
 class Diagnostics(BaseModel):
     """Everything measured on a solved portfolio besides its weights.
 
@@ -209,6 +247,9 @@ class Diagnostics(BaseModel):
     alpha : AlphaReport or None
         Expected return and uncertainty from the alpha signal, or None when
         the problem has no alpha.
+    costs : CostReport or None
+        Transaction cost of the trades, or None when the problem has no
+        transaction cost model.
     """
 
     model_config = _CONFIG
@@ -222,6 +263,7 @@ class Diagnostics(BaseModel):
     relaxed: list[str] = []
     penalty: float = 0.0
     alpha: AlphaReport | None = Field(default=None, exclude_if=lambda value: value is None)
+    costs: CostReport | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class InfeasibilityReport(BaseModel):

@@ -18,7 +18,7 @@ import numpy as np
 
 from .compiler import CompiledProblem, Row, compile_problem, row_duals, run
 from .constraints import ConstraintBase
-from .diagnostics import alpha_report, risk_report
+from .diagnostics import alpha_report, cost_report, risk_report
 from .errors import OpoiseError, SolverCapabilityError, SolverNotAvailableError
 from .infeasibility import find_conflict
 from .models import Problem
@@ -201,6 +201,7 @@ def _optimal_result(
         relaxed=[report.row for report in reports if report.mode != "hard" and report.violated],
         penalty=float(sum(report.penalty for report in reports)),
         alpha=alpha_report(problem, weights),
+        costs=cost_report(problem, weights),
     )
     return Result(
         status=status,
@@ -296,8 +297,9 @@ def solve(problem: Problem) -> Result:
     compiled = compile_problem(problem)
     if settings.solver == "OSQP" and not compiled.cvx.is_qp():
         raise SolverCapabilityError(
-            "OSQP solves QPs only; this problem has cone rows (risk_cap or group_risk_cap) "
-            "or a cone objective term (alpha_uncertainty); "
+            "OSQP solves QPs only; this problem has cone rows "
+            "(risk_cap, group_risk_cap, or a transaction_cost_cap with market impact) "
+            "or a cone objective term (alpha_uncertainty, or transaction_cost with impact_power 1.5); "
             "use CLARABEL, SCS or MOSEK"
         )
     raw, seconds, error = run(compiled.cvx, settings)

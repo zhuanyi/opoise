@@ -30,7 +30,7 @@ import numpy as np
 
 from .compiler import _objective_term, compile_problem
 from .constraints import Bounds, TradeBounds
-from .diagnostics import alpha_report, risk_report
+from .diagnostics import alpha_report, cost_report, risk_report
 from .models import PostTrade, Problem
 from .objectives.base import ObjectiveBase
 from .objectives.risk import RiskTerm
@@ -147,6 +147,7 @@ def _measure(
         relaxed=[report.row for report in reports if report.mode != "hard" and report.violated],
         penalty=float(sum(report.penalty for report in reports)),
         alpha=alpha_report(problem, weights),
+        costs=cost_report(problem, weights),
     )
     objective_after = (
         sum(

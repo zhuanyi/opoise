@@ -28,6 +28,7 @@ from .constraints import (
     RiskCap,
     TradeBounds,
 )
+from .costs import TransactionCostModel
 from .objectives import OBJECTIVES, ObjectiveTerm
 from .registry import dispatch
 
@@ -432,6 +433,8 @@ class Problem(BaseModel):
         Solver choice, options and tolerances.
     alpha : AlphaSignal or None
         Expected returns per asset; None without an alpha signal.
+    transaction_costs : TransactionCostModel or None
+        Per-asset transaction cost coefficients; None without a cost model.
 
     Raises
     ------
@@ -467,6 +470,16 @@ class Problem(BaseModel):
         ``problem.alpha.uncertainty`` is ``None`` raises "objective term <i>
         (<type>) omega 'signal' requires alpha.uncertainty; use
         omega="diagonal" or "risk" if the signal has no standard errors".
+        A transaction cost model with an unknown asset id in ``per_asset``
+        raises "transaction_costs: unknown asset '<id>'"; a model with
+        ``default=None`` whose ``per_asset`` does not cover every universe
+        asset raises "transaction_costs: missing assets: ..."; and an
+        objective term whose ``requires_transaction_costs`` class variable is
+        true without ``problem.transaction_costs`` raises "objective term
+        <i> (<type>) requires problem.transaction_costs"; and a constraint
+        whose ``requires_transaction_costs`` class variable is true without
+        ``problem.transaction_costs`` raises "constraint '<name>' requires
+        problem.transaction_costs".
     """
 
     model_config = _CONFIG
@@ -479,6 +492,7 @@ class Problem(BaseModel):
     constraints: list[Constraint] = []
     settings: SolverSettings = SolverSettings()
     alpha: AlphaSignal | None = Field(default=None, exclude_if=lambda value: value is None)
+    transaction_costs: TransactionCostModel | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @field_validator("constraints", mode="before")
     @classmethod
@@ -532,6 +546,17 @@ class Problem(BaseModel):
                     if len(missing) > 5:
                         message += f" (+{len(missing) - 5} more)"
                     raise ValueError(message)
+        if self.transaction_costs is not None:
+            for asset_id in self.transaction_costs.per_asset:
+                if asset_id not in id_set:
+                    raise ValueError(f"transaction_costs: unknown asset '{asset_id}'")
+            if self.transaction_costs.default is None:
+                missing = [asset_id for asset_id in ids if asset_id not in self.transaction_costs.per_asset]
+                if missing:
+                    message = f"transaction_costs: missing assets: {', '.join(missing[:5])}"
+                    if len(missing) > 5:
+                        message += f" (+{len(missing) - 5} more)"
+                    raise ValueError(message)
         for index, term in enumerate(self.objective):
             if getattr(term, "active", False) and self.benchmark is None:
                 raise ValueError(f"objective term {index} (active risk) requires a benchmark")
@@ -544,6 +569,8 @@ class Problem(BaseModel):
                     f"objective term {index} ({term.type}) omega 'signal' requires alpha.uncertainty; "
                     'use omega="diagonal" or "risk" if the signal has no standard errors'
                 )
+            if getattr(term, "requires_transaction_costs", False) and self.transaction_costs is None:
+                raise ValueError(f"objective term {index} ({term.type}) requires problem.transaction_costs")
         epo = [index for index, term in enumerate(self.objective) if term.type == "epo"]
         if epo and any(term.type == "alpha" for term in self.objective):
             raise ValueError(f"objective term {epo[0]} (epo) already contains the alpha; remove the alpha term")
@@ -566,6 +593,8 @@ class Problem(BaseModel):
                 )
             if self.benchmark is None and (isinstance(constraint, BetaBounds) or getattr(constraint, "active", False)):
                 raise ValueError(f"constraint '{constraint.name}' requires a benchmark")
+            if getattr(constraint, "requires_transaction_costs", False) and self.transaction_costs is None:
+                raise ValueError(f"constraint '{constraint.name}' requires problem.transaction_costs")
             if isinstance(constraint, (GroupBounds, GroupRiskCap, GroupRiskShareCap)):
                 labels = {
                     asset.attributes[constraint.attribute]

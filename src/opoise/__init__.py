@@ -22,12 +22,22 @@ from .constraints import (
     LinearBounds,
     RiskCap,
     TradeBounds,
+    TransactionCostCap,
     Turnover,
     constraint_types,
     register_constraint,
     unregister_constraint,
 )
-from .diagnostics import alpha_report, predicted_beta, risk_report
+from .costs import (
+    AssetCost,
+    TransactionCostModel,
+    curve_cost,
+    is_convex,
+    lower_convex_envelope,
+    spread_commission,
+    square_root_impact,
+)
+from .diagnostics import alpha_report, cost_report, predicted_beta, risk_report
 from .errors import (
     OpoiseError,
     SolverCapabilityError,
@@ -42,15 +52,17 @@ from .objectives import (
     ObjectiveBase,
     ObjectiveTerm,
     RiskTerm,
+    TransactionCostTerm,
     objective_types,
     register_objective,
     unregister_objective,
 )
-from .providers import AlphaProvider, RiskModelProvider
+from .providers import AlphaProvider, RiskModelProvider, TransactionCostProvider
 from .registry import Category, categories, register_category, unregister_category
 from .result import (
     AlphaReport,
     ConstraintRowReport,
+    CostReport,
     Diagnostics,
     HierarchyReport,
     InfeasibilityReport,
@@ -70,7 +82,7 @@ from .workspace import (
     save_workspace,
 )
 
-__version__ = "0.7.0"
+__version__ = "0.8.0"
 
 _LAZY = {"solve": "optimize", "compile_problem": "compiler", "CompiledProblem": "compiler"}
 """Public names that need cvxpy, and the module that defines them."""
@@ -113,6 +125,7 @@ __all__ = [
     "AlphaUncertaintyTerm",
     "Asset",
     "AssetBounds",
+    "AssetCost",
     "BetaBounds",
     "Bounds",
     "Budget",
@@ -121,6 +134,7 @@ __all__ = [
     "Constraint",
     "ConstraintBase",
     "ConstraintRowReport",
+    "CostReport",
     "Diagnostics",
     "EpoTerm",
     "FactorExposureBounds",
@@ -152,6 +166,10 @@ __all__ = [
     "SolverSettings",
     "SyntheticData",
     "TradeBounds",
+    "TransactionCostCap",
+    "TransactionCostModel",
+    "TransactionCostProvider",
+    "TransactionCostTerm",
     "Turnover",
     "Universe",
     "WorkspaceFormatError",
@@ -161,7 +179,11 @@ __all__ = [
     "categories",
     "compile_problem",
     "constraint_types",
+    "cost_report",
+    "curve_cost",
+    "is_convex",
     "load_workspace",
+    "lower_convex_envelope",
     "objective_types",
     "predicted_beta",
     "register_category",
@@ -170,6 +192,8 @@ __all__ = [
     "risk_report",
     "save_workspace",
     "solve",
+    "spread_commission",
+    "square_root_impact",
     "synthetic_data",
     "unregister_category",
     "unregister_constraint",

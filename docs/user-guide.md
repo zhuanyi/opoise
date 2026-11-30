@@ -318,6 +318,32 @@ print(result.status, round(result.diagnostics.turnover, 6))
 
 The limit is **two-way** turnover, so one-way turnover is half of it.
 
+### Cap the cost of a rebalance (`TransactionCostCap`)
+
+```python
+from opoise import (AssetCost, Budget, Problem, RiskTerm, TransactionCostCap,
+                    TransactionCostModel, solve, synthetic_data)
+
+data = synthetic_data()
+costs = TransactionCostModel(default=AssetCost(buy=0.001, sell=0.002))
+problem = Problem(universe=data.universe, risk_model=data.risk_model, benchmark=data.benchmark,
+                  objective=[RiskTerm(aversion=1.0)],
+                  constraints=[Budget(name="budget"), TransactionCostCap(name="tc", limit=0.001)],
+                  initial_holdings=dict(data.benchmark), transaction_costs=costs)
+result = solve(problem)
+print(result.status, round(result.diagnostics.costs.total, 6))
+```
+
+Output:
+
+```
+optimal 0.001
+```
+
+The limit is a fraction of NAV (0.001 = 10 bp); without the cap this rebalance
+costs 0.001727. With buy = sell = 1 the cap is equivalent to a `Turnover`
+constraint with the same limit.
+
 ### Group weight bounds (`GroupBounds`)
 
 ```python
@@ -913,6 +939,206 @@ validation refuses the term when the problem has no alpha). The context also
 carries `ctx.alpha_sd` (the per-asset standard errors, `None` without
 uncertainty) and `ctx.variance` ($\mathrm{diag}(\Sigma)$ in factor form).
 
+## Transaction costs
+
+A transaction cost model describes the cost of moving from the initial holdings
+to a new portfolio. Costs are fractions of NAV (return units): a linear cost of
+0.001 (10 bp) on a trade of 0.05 of NAV costs 0.00005 of NAV.
+
+Build a model with `default` (cost of every asset) or `per_asset` (overrides
+keyed by asset id), or both:
+
+```python
+from opoise import AssetCost, TransactionCostModel, spread_commission
+
+# From half-spread, commission and fees
+costs = TransactionCostModel(default=spread_commission(0.0005, 0.0002, sell_fee=0.001))
+
+# Per-asset overrides
+costs = TransactionCostModel(
+    default=AssetCost(buy=0.001, sell=0.002),
+    per_asset={"A003": AssetCost(buy=0.01, sell=0.01)}
+)
+```
+
+Typical values are 0.0002-0.003 for liquid equities (half-spread + commission
++ fees). An `AssetCost()` with every field 0 is an explicitly free asset
+(cash, a futures overlay).
+
+`TransactionCostTerm.scale` amortises the one-off cost against the per-horizon
+alpha and risk: for an annual alpha and an expected holding period of h years,
+`scale = 1/h`. Default 1.0 charges the full cost against one horizon.
+
+A complete example that builds a problem, solves it and reads the cost:
+
+```python
+from opoise import (
+    Budget, Problem, RiskTerm, TransactionCostModel, TransactionCostTerm,
+    solve, spread_commission, synthetic_data,
+)
+
+data = synthetic_data()
+costs = TransactionCostModel(default=spread_commission(0.0005, 0.0002, sell_fee=0.001))
+p = Problem(
+    universe=data.universe, risk_model=data.risk_model,
+    objective=[RiskTerm(aversion=1.0), TransactionCostTerm()],
+    constraints=[Budget(name="budget")],
+    initial_holdings=data.benchmark,
+    transaction_costs=costs,
+)
+result = solve(p)
+print(result.diagnostics.costs.total)
+```
+
+Read the cost on any result:
+
+```python
+result.diagnostics.costs.total      # total cost, fraction of NAV
+result.diagnostics.costs.by_asset   # cost per asset
+```
+
+Or on any portfolio, solved or not:
+
+```python
+from opoise import cost_report
+report = cost_report(p, result.weights)
+```
+
+Linear costs already leave small trades undone (the no-trade band); use the
+minimum-trade filter only for hard minimums.
+
+### Cap the transaction cost
+
+A `TransactionCostCap` limits the total cost of the trades:
+
+```python
+from opoise import (
+    Budget, Problem, RiskTerm, TransactionCostCap, TransactionCostModel,
+    AssetCost, solve, synthetic_data,
+)
+
+data = synthetic_data()
+costs = TransactionCostModel(default=AssetCost(buy=0.001, sell=0.002))
+p = Problem(
+    universe=data.universe, risk_model=data.risk_model,
+    objective=[RiskTerm(aversion=1.0)],
+    constraints=[Budget(name="budget"),
+                 TransactionCostCap(name="tc", limit=0.001)],
+    initial_holdings=data.benchmark,
+    transaction_costs=costs,
+)
+result = solve(p)
+tc = next(r for r in result.diagnostics.constraints if r.row == "tc")
+print(tc.binding, round(tc.value, 6))
+```
+
+Output:
+
+```
+True 0.001
+```
+
+The limit is a fraction of NAV (0.001 = 10 bp). The cap uses the unscaled
+cost; a `TransactionCostTerm`'s `scale` never affects it. With buy = sell = 1
+the cap is equivalent to a `Turnover` constraint with the same limit.
+
+### Market impact
+
+The per-asset cost can include a market impact term $k\,|t|^p$ with $p = 1.5$
+(square-root law) or $p = 2$ (quadratic). `square_root_impact` computes $k$
+from daily volatility $\sigma$, average daily volume $\mathit{ADV}$, portfolio
+value $V$ and a scaling factor $\eta$:
+
+```python
+from opoise import square_root_impact
+
+# sigma daily vol fraction, ADV and NAV in currency, eta ~ 1
+k = square_root_impact(0.02, 5e7, 1e9, eta=0.8)
+print(round(k, 4))
+```
+
+Output:
+
+```
+0.0716
+```
+
+$\eta \approx 1$ is Grinold & Kahn's rule of thumb "it costs roughly one day's
+volatility to trade one day's volume". Set `impact_power=2.0` on the model for
+the quadratic (QP) approximation:
+
+```python
+from opoise import AssetCost, TransactionCostModel, square_root_impact
+
+k = square_root_impact(0.02, 5e7, 1e9, eta=0.8)
+costs = TransactionCostModel(
+    default=AssetCost(buy=0.001, sell=0.002, impact=k),
+    impact_power=2.0,  # quadratic (QP) approximation; the default 1.5 is the square-root law
+)
+print(costs.impact_power)
+```
+
+Output:
+
+```
+2.0
+```
+
+With $p = 3/2$ the problem is a cone program (Clarabel, SCS or MOSEK); with
+$p = 2$ it is a QP as a term but a cone row when capped. Objectives with
+$|t|^{3/2}$ are flat near the optimum in some directions: at tight tolerances
+the objective matches closed forms to $\le 10^{-11}$ while weights match to
+$\sim 10^{-6}$.
+
+### Piecewise-linear cost curves
+
+A cost curve is a list of (trade size, marginal cost) points. Trade sizes are
+in fractions of NAV, starting at 0 and strictly increasing; the marginal cost
+is per unit traded on each segment, the last applying up to infinity. The
+curve is symmetric in buys and sells.
+
+```python
+from opoise import AssetCost, TransactionCostModel
+
+# Convex curve: marginals are non-decreasing
+curve = [(0.0, 0.0005), (0.02, 0.002), (0.05, 0.006)]
+costs = TransactionCostModel(default=AssetCost(curve=curve))
+```
+
+A non-convex curve is accepted and replaced by its lower convex envelope for
+the solve. The report flags which assets were convexified:
+
+```python
+from opoise import AssetCost, TransactionCostModel, Problem, RiskTerm, TransactionCostTerm, solve, synthetic_data
+
+# Non-convex curve: marginal falls from 0.004 to 0.001
+curve = [(0.0, 0.004), (0.02, 0.001), (0.06, 0.006)]
+costs = TransactionCostModel(default=AssetCost(curve=curve))
+data = synthetic_data()
+p = Problem(
+    universe=data.universe, risk_model=data.risk_model,
+    objective=[RiskTerm(aversion=1.0), TransactionCostTerm()],
+    constraints=[],
+    initial_holdings=data.benchmark,
+    transaction_costs=costs,
+)
+result = solve(p)
+print(result.diagnostics.costs.convexified[:3])
+print(round(result.diagnostics.costs.envelope_gap, 12))
+```
+
+Output:
+
+```
+['A000', 'A001', 'A002']
+0.000343913338
+```
+
+`convexified` lists the assets whose curve was replaced by its envelope;
+`envelope_gap` is the raw-curve cost minus the envelope cost at the reported
+trades ($\ge 0$, None when nothing was convexified). Inspect `convexified` to
+find assets where the fitted curve has a wiggle and fix it upstream.
+
 ## Extending Opoise
 
 The engine has no knowledge of where its data comes from or how a file is
@@ -1026,6 +1252,32 @@ fails with a validation error that lists the registered tags.
 `unregister_constraint` and `unregister_objective` remove a type, and a
 document naming its tag no longer loads, though instances already built keep
 working. Unregistering a built-in type is allowed and has the same effect.
+
+### Custom terms with transaction costs
+
+A project term that reads the cost model sets `requires_transaction_costs =
+True` on its class and uses `ctx.transaction_cost()` (a scalar convex
+expression, built once and cached per compilation). The context also carries
+`ctx.cost_buy` and `ctx.cost_sell` (arrays in universe order, `None` without a
+cost model). Validation refuses the term when the problem has no
+`transaction_costs`.
+
+```python
+from typing import Literal
+
+from opoise import ObjectiveBase, register_objective
+from opoise.objectives import cost as objective_cost
+
+
+@register_objective
+class HalfCost(ObjectiveBase):
+    category = objective_cost.CATEGORY
+    requires_transaction_costs = True
+    type: Literal["half_cost"] = "half_cost"
+
+    def build(self, ctx):
+        return 0.5 * ctx.transaction_cost()
+```
 
 ### Holdings, benchmark and cash
 
