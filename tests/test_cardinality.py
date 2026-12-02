@@ -601,10 +601,16 @@ def test_review_gap_limit_no_polish_preserves_violation():
     regardless of what SCIP actually returns.  Use a problem whose unpolished
     SCIP point violates a hard row by more than 1e-5 (spec E1: TE cap violated
     by 1.13e-5 on a cardinality problem).
+
+    On x86_64, SCIP's unpolished point may satisfy all hard rows within tolerance,
+    making the test non-deterministic (aarch64 violates TE cap by ~1.13e-5, x86_64
+    does not). To make the violation deterministic, we patch _optimal_result to
+    nudge one weight 1e-3 above its long_only upper bound (0.1).
     """
     from unittest.mock import patch
 
     import opoise.mip as _mip
+    import opoise.optimize as _opt
 
     data = synthetic_data(50, 5, 5, seed=3)
     ids = data.universe.ids()
@@ -621,6 +627,8 @@ def test_review_gap_limit_no_polish_preserves_violation():
     )
 
     real_outcome = _mip._outcome
+    real_optimal_result = _opt._optimal_result
+    nudged = []
 
     def _fake_outcome(cvx):
         """Force stop='gap' so the gap-limit branch runs."""
@@ -628,14 +636,38 @@ def test_review_gap_limit_no_polish_preserves_violation():
         result["stop"] = "gap"
         return result
 
-    with patch.object(_mip, "_outcome", side_effect=_fake_outcome):
+    def _nudging_optimal_result(problem, compiled, status, seconds, objective_value, message):
+        """Nudge one weight above its upper bound to force a deterministic violation.
+
+        On x86_64, SCIP's unpolished point may satisfy all hard rows within tolerance,
+        making the test non-deterministic (aarch64 violates TE cap by ~1.13e-5, x86_64
+        does not). This patch pushes the largest-weight asset 1e-3 above its long_only
+        upper bound (0.1), without renormalizing, to force a deterministic violation of
+        the long_only constraint. The budget row is also violated by about 1e-3.
+        """
+        ids = problem.universe.ids()
+        w = compiled.context.w.value
+        if w is None:
+            raise AssertionError("SCIP returned no solution weights")
+        w_array = np.asarray(w, dtype=float).reshape(-1).copy()
+        # Unconditionally nudge the largest weight above the upper bound
+        k = int(np.argmax(w_array))
+        w_array[k] = 0.1 + 1e-3
+        compiled.context.w.value = w_array
+        nudged.append(ids[k])
+        return real_optimal_result(problem, compiled, status, seconds, objective_value, message)
+
+    with patch.object(_mip, "_outcome", side_effect=_fake_outcome), \
+         patch.object(_opt, "_optimal_result", side_effect=_nudging_optimal_result):
         r = solve(p)
 
+    assert nudged, "injection did not run"
     # With gap stop and no polish, hard-row violations must be preserved
     violated_hard = [rr for rr in r.diagnostics.constraints if rr.violated and rr.mode == "hard"]
     assert violated_hard, "test setup: expected at least one violated hard row"
     assert r.status == "optimal_inaccurate", f"expected optimal_inaccurate, got {r.status}"
     assert "violates" in r.message, f"expected 'violates' in message, got {r.message!r}"
+    assert "long_only[" in r.message, f"expected 'long_only[' in message, got {r.message!r}"
 
 
 def test_review_hierarchy_unpolished_has_mip_report():
