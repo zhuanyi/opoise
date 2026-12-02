@@ -682,6 +682,108 @@ The dual of a binding cap is the sensitivity of the objective to the limit
 ($\partial f^*/\partial L$, $\le 0$ when binding). With buy = sell = 1 the cap
 is equivalent to a `Turnover` constraint with the same limit.
 
+## Discrete constraints
+
+A problem with a discrete constraint (`Cardinality`) is mixed-integer:
+it needs binary or integer variables. Such a problem is solved by a
+mixed-integer solver (SCIP, through the optional extra `opoise[mip]`),
+then polished: the discrete choices the solver made are fixed and the
+remaining convex problem is re-solved by the continuous solver, which
+returns accurate weights and conditional duals.
+
+The big-M that links the binary indicators to the weights comes from the
+problem's own hard `AssetBounds` and `TradeBounds`; validation refuses a
+discrete constraint without finite bounds on every asset it covers.
+
+### `Cardinality`
+
+$$ L \le \#\{ i \notin E : w_i \ne 0 \} \le U $$
+
+Convexity: not convex; binary indicators with big-M rows from the weight
+bounds; solved by a mixed-integer solver. A lower count $L > 0$ needs a
+`MinHolding` constraint covering every counted asset: without a minimum,
+a name at weight 0 could be counted as held.
+
+### `MinHolding`
+
+$$ w_i = 0 \text{ or } |w_i| \ge m_i $$
+
+Semicontinuous weights: every covered weight is either zero or at least
+$m_i$ in absolute value. Convexity: not convex; the feasible set is a
+union of boxes; binary indicators with big-M rows from the weight bounds;
+solved by a mixed-integer solver.
+
+### `GroupCardinality`
+
+$$ L_g \le \#\{ i \in G_g : w_i \ne 0 \} \le U_g \qquad \text{for each group } g $$
+
+Count constraints per attribute group (e.g. "at most 3 names per sector").
+Assets without the attribute are not counted. Convexity: not convex; binary
+indicators with big-M rows; solved by a mixed-integer solver. A lower count
+above 0 needs a `MinHolding` covering every counted asset.
+
+### `MinTradeSize`
+
+$$ t_i = 0 \text{ or } |t_i| \ge s_i \qquad \text{where } t = w - w_0 $$
+
+Every covered trade is either zero or at least $s_i$ in absolute value.
+Convexity: not convex; binary indicators on the trade with big-M rows
+from the weight bounds; solved by a mixed-integer solver.
+
+### `TradeCount`
+
+$$ \#\{ i : w_i - w_{0,i} \ne 0 \} \le K $$
+
+At most $K$ assets traded. Convexity: not convex; binary indicators on
+the trade with big-M rows; solved by a mixed-integer solver.
+
+### `RoundLots`
+
+$$ t_i = \ell_i \, k_i, \quad k_i \in \mathbb{Z} \qquad \text{(held assets)} $$
+
+Every lotted trade is a whole number of lots $\ell_i$ (lot = shares per lot
+$\times$ price / NAV; `lot_size` converts adapter inputs). With
+`allow_close=True` a position may also be closed in full whatever its size
+(odd-lot liquidation): $t_i = \ell_i k_i + r_i$ with $|r_i| \le \ell_i(1 - h_i)$,
+so the residual is free only when the asset is closed ($h_i = 0 \Rightarrow w_i = 0$).
+The tight big-M $= \ell_i$ (not the bound width): when $h_i = 0$ the $k$
+box contains a $k$ with $|t_i - \ell_i k| < \ell_i$; when $h_i = 1$ the
+residual is forced to 0.
+Convexity: not convex; integer variables with big-M rows from the weight
+bounds; solved by a mixed-integer solver.
+
+### Mixed-integer solves
+
+The mixed-integer solver returns a pattern (which names are held, which
+are traded); the continuous solver then re-solves the problem with that
+pattern fixed, giving accurate weights and duals conditional on the
+pattern. The reported gap is computed from the polished objective.
+
+### Relax-and-fix heuristic
+
+When SCIP is not available or the problem is very large, the heuristic
+method (`MipSettings(method="heuristic")`) solves the problem without
+the discrete constraints (the relaxation), then iteratively fixes assets
+that violate the discrete rules and re-solves. Pass 0 solves the
+relaxation; its optimum is a valid lower bound. Each pass derives fixes
+from the current weights (per group first, then overall): a held weight
+below its minimum is fixed at zero; beyond the $K$ largest counted held
+names are fixed at zero; a trade below its minimum is fixed at $w_0$;
+beyond the $K$ largest trades are fixed at $w_0$. Assets in
+`Cardinality.exclude` are never fixed by a count rule. An asset already
+fixed in a previous pass is never re-fixed (the first pin wins). The
+fixes accumulate; the method stops when a pass adds no fix (`converged`)
+or after `max_iter` fix passes (`max_iter`, status `optimal_inaccurate`).
+If the fixed assets alone exceed a cap, or a pass derives no new fix
+while a hard discrete row is still violated, the method ends with status
+`error` and the message "relax-and-fix reached an infeasible pattern
+after pass \<k\>; use method='exact'". For `MinTradeSize` alone this is
+exactly the post-trade "resolve" filter. The heuristic never handles
+lower name counts or round lots (a fix can only remove, not add, names;
+lot rounding breaks budgets) and refuses them with `SolverCapabilityError`.
+The heuristic always ends on a continuous solve with the pattern fixed,
+so `polish` is ignored and `MipReport.polished` is True.
+
 ## Soft constraints and priorities
 
 ### Soft constraints
@@ -816,6 +918,15 @@ Convexity: each level problem and the final problem are convex of the same class
 as the hard problem plus linear caps.
 
 ## Minimum trade size
+
+A minimum trade can be enforced in two ways. The post-trade filter
+(`PostTrade(min_trade=...)`) is a heuristic that removes every trade
+smaller than `min_trade` after the solve; it never changes the main
+result's objective. The `MinTradeSize` constraint is exact: it enforces
+the minimum in the mixed-integer solve itself, so every trade in the
+reported weights is either zero or at least `size`. The constraint is
+slower (a mixed-integer solve) but gives a better objective when small
+trades are costly.
 
 An optimal solve can leave trades too small to execute. The filter runs after
 the solve: with optimal weights $w^*$, initial holdings $w_0$ and trades

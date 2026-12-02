@@ -26,6 +26,8 @@ ALLOWED = {
     "tzdata": "Apache-2.0", "watchdog": "Apache-2.0",
     # platform/Python-version conditional (not installed on Linux Python 3.14, listed so other hosts do not fail)
     "colorama": "BSD-3-Clause", "exceptiongroup": "MIT", "tomli": "MIT",
+    # mip extra: PySCIPOpt wrapper and bundled solver libraries (optional, never imported without a discrete constraint)
+    "pyscipopt": "MIT wrapper; the wheel bundles SCIP 10 (Apache-2.0), SoPlex (Apache-2.0), Ipopt (EPL-2.0), MUMPS (CeCILL-C), CppAD (EPL-2.0), libgfortran (GPL-3.0 with GCC runtime exception); optional extra, never imported without a discrete constraint",
 }
 
 

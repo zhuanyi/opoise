@@ -10,17 +10,28 @@ from __future__ import annotations
 
 import importlib
 import pkgutil
+from typing import overload
 
 from pydantic import SerializeAsAny
 
-from ..registry import Category, categories, register_category, unregister_category
+from ..registry import (
+    Category,
+    _ClassDecorator,
+    categories,
+    register_category,
+    unregister_category,
+)
 from .alpha import AlphaTerm, AlphaUncertaintyTerm, EpoTerm
 from .base import OBJECTIVES, ObjectiveBase
 from .cost import TransactionCostTerm
 from .risk import RiskTerm
 
 
-def register_objective(cls: type | None = None, *, replace: bool = False):
+@overload
+def register_objective[T: type](cls: T, *, replace: bool = False) -> T: ...
+@overload
+def register_objective(cls: None = None, *, replace: bool = False) -> _ClassDecorator: ...
+def register_objective[T: type](cls: T | None = None, *, replace: bool = False) -> T | _ClassDecorator:
     """Register an objective class under its type tag.
 
     Works as a decorator on the class or as a direct call, and returns the

@@ -46,8 +46,8 @@ def test_every_module_is_in_the_api_reference():
 def test_every_constraint_and_objective_term_has_a_formulation_entry():
     from pydantic import BaseModel
     names = public_classes(constraints, BaseModel) + public_classes(objectives, BaseModel)
-    names = [n for n in names if n not in ("Bounds", "ConstraintBase", "ObjectiveBase")]
-    assert {"Budget", "GroupRiskShareCap", "RiskTerm", "GroupRiskCap"} <= set(names) and len(names) == 17
+    names = [n for n in names if n not in ("Bounds", "ConstraintBase", "ObjectiveBase", "CountBounds")]
+    assert {"Budget", "GroupRiskShareCap", "RiskTerm", "GroupRiskCap"} <= set(names) and len(names) == 23
     body = text("formulation.md")
     sections = re.split(r"^### ", body, flags=re.MULTILINE)[1:]
     for n in names:

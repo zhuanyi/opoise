@@ -517,6 +517,61 @@ class PostTradeReport(BaseModel):
     sca: ScaReport | None = None
 
 
+class MipReport(BaseModel):
+    """Report of the mixed-integer solver stage.
+
+    Attributes
+    ----------
+    method : str
+        "exact" for the branch-and-bound path, "heuristic" for relax-and-fix.
+    solver : str
+        Mixed-integer solver that ran ("SCIP" for exact, continuous solver
+        name for heuristic).
+    stop : str
+        Why the solver stopped: "optimal", "gap", "time_limit", "node_limit",
+        or "other" (exact); "converged" or "max_iter" (heuristic).
+    gap : float or None
+        (objective_value - best_bound) / max(|objective_value|, 1e-12),
+        computed from the polished objective.
+    solver_gap : float or None
+        The solver's own gap at exit.
+    best_bound : float or None
+        Lower bound on the optimum (SCIP's dual bound for exact, the
+        continuous relaxation optimum for heuristic).
+    solver_objective : float or None
+        Objective of the best feasible solution found by the solver.
+    polished : bool
+        Whether the continuous polish ran and succeeded.
+    held : list of str
+        Names with |w| > PATTERN_TOL at the reported weights.
+    traded : list of str
+        Names with |w - w0| > PATTERN_TOL.
+    seconds : float
+        Mixed-integer solver seconds (exact) or the heuristic's continuous
+        solves.
+    nodes : int or None
+        Branch-and-bound nodes (exact only).
+    iterations : int or None
+        Heuristic fix passes.
+    """
+
+    model_config = _CONFIG
+
+    method: Literal["exact", "heuristic"]
+    solver: str
+    stop: Literal["optimal", "gap", "time_limit", "node_limit", "other", "converged", "max_iter"]
+    gap: float | None
+    solver_gap: float | None
+    best_bound: float | None
+    solver_objective: float | None
+    polished: bool
+    held: list[str]
+    traded: list[str]
+    seconds: float
+    nodes: int | None = None
+    iterations: int | None = None
+
+
 Status = Literal["optimal", "optimal_inaccurate", "infeasible", "unbounded", "error"]
 """Solver outcome of a solve: only optimal and optimal_inaccurate carry a portfolio."""
 
@@ -581,4 +636,5 @@ class Result(BaseModel):
     sca: ScaReport | None = None
     hierarchy: HierarchyReport | None = None
     post_trade: PostTradeReport | None = None
+    mip: MipReport | None = Field(default=None, exclude_if=lambda value: value is None)
     message: str = ""

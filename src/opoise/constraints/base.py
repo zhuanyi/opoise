@@ -16,7 +16,10 @@ from ..soft import SoftSpec
 
 if TYPE_CHECKING:
     from ..context import CompileContext
+    from ..registry import _FrozenModelMeta
     from ..rows import Row
+else:
+    _FrozenModelMeta = type(BaseModel)
 
 NAME = r"^[A-Za-z0-9_.:-]{1,64}$"
 """Pattern every constraint name must match: 1-64 of A-Z a-z 0-9 _ . : -."""
@@ -59,7 +62,7 @@ class Bounds(BaseModel):
         return self
 
 
-class ConstraintBase(BaseModel):
+class ConstraintBase(BaseModel, metaclass=_FrozenModelMeta):
     """Common base of every constraint: a category, a name and build().
 
     Attributes
@@ -94,9 +97,18 @@ class ConstraintBase(BaseModel):
     constraint whose row needs a linearisation point, which sends the problem
     through the sequential approximation in opoise.sca; only
     GroupRiskShareCap is supported today.
+
+    The class is meant to be subclassed and never constructed directly. A type
+    checker sees the type tag as a required keyword on the bare base, which
+    pydantic rejects at run time (extra="forbid"), so the two disagree only
+    for direct construction.
     """
 
     model_config = _CONFIG
+
+    if TYPE_CHECKING:
+        type: str
+        """The type tag; every subclass declares it as a Literal field."""
 
     category: ClassVar[Category]
     """The category the class registers under; set in every subclass."""
@@ -114,16 +126,33 @@ class ConstraintBase(BaseModel):
     Such a constraint needs ``problem.transaction_costs`` to be set.
     """
 
+    requires_integer: ClassVar[bool] = False
+    """True for constraints that need binary or integer variables.
+
+    A problem with such a constraint is solved by a mixed-integer solver;
+    the discrete pattern is then fixed and the remaining convex problem is
+    re-solved by the continuous solver (polish).
+    """
+
+    relaxable: ClassVar[bool] = True
+    """False for constraints whose restrictions live in the indicator rows
+    and have no reportable row to relax; such a constraint cannot be soft
+    or prioritised.
+    """
+
     name: str = Field(pattern=NAME)
     soft: SoftSpec | None = Field(default=None, exclude_if=lambda value: value is None)
     priority: int | None = Field(default=None, ge=1, strict=True, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def _check_relaxation(self) -> ConstraintBase:
-        """Refuse soft with priority, and a relaxable constraint that needs a linearisation point."""
+        """Refuse soft with priority, and a constraint that cannot be relaxed."""
         if self.soft is not None and self.priority is not None:
             raise ValueError(f"constraint '{self.name}': soft and priority are mutually exclusive")
         if (self.soft is not None or self.priority is not None) and type(self).requires_sca:
+            tag = getattr(self, "type", type(self).__name__)
+            raise ValueError(f"constraint '{self.name}' of type '{tag}' cannot be soft or prioritised")
+        if (self.soft is not None or self.priority is not None) and not type(self).relaxable:
             tag = getattr(self, "type", type(self).__name__)
             raise ValueError(f"constraint '{self.name}' of type '{tag}' cannot be soft or prioritised")
         return self

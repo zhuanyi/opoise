@@ -12,9 +12,33 @@ from __future__ import annotations
 import inspect
 import re
 from dataclasses import dataclass
-from typing import Any, Literal, get_args, get_origin
+from typing import TYPE_CHECKING, Literal, Protocol, get_args, get_origin
 
 from .errors import OpoiseError
+
+if TYPE_CHECKING:
+    from typing import dataclass_transform
+
+    from pydantic import Field, PrivateAttr
+    from pydantic._internal._model_construction import ModelMetaclass
+
+    @dataclass_transform(kw_only_default=True, frozen_default=True, field_specifiers=(Field, PrivateAttr))
+    class _FrozenModelMeta(ModelMetaclass):
+        """Pydantic's metaclass, declared frozen for type checkers only.
+
+        ConstraintBase and ObjectiveBase are frozen through model_config,
+        which a type checker does not read. This metaclass tells it so: fields
+        are read-only, which lets a subclass narrow the base ``type: str`` to
+        its Literal tag. It exists only under TYPE_CHECKING; at run time the
+        two bases use pydantic's own metaclass.
+        """
+
+
+class _ClassDecorator(Protocol):  # noqa: PYI046  # used in constraints/objectives
+    """A decorator that receives a class and returns it unchanged."""
+
+    def __call__[T: type](self, cls: T, /) -> T: ...
+
 
 _CATEGORY_NAME = re.compile(r"^[A-Z][A-Z0-9_]{0,31}$")
 _TYPE_TAG = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
@@ -216,7 +240,7 @@ class Registry:
         """
         unregister_category(name, self.kind)
 
-    def register(self, cls: type, replace: bool = False) -> type:
+    def register[T: type](self, cls: T, replace: bool = False) -> T:
         """Register a class under its type tag and return it.
 
         The class must subclass the registry base, declare its type tag in its
@@ -338,7 +362,7 @@ class Registry:
             raise ValueError(f"unknown {self.kind} type '{type_tag}'") from None
 
 
-def dispatch(value: Any, registry: Registry) -> Any:
+def dispatch(value: object, registry: Registry) -> object:
     """Turn a list of tagged dicts into the registered instances.
 
     Instances of a registered subclass pass through unchanged, so a validated
@@ -348,14 +372,14 @@ def dispatch(value: Any, registry: Registry) -> Any:
 
     Parameters
     ----------
-    value : Any
+    value : object
         The value pydantic received for a list field.
     registry : Registry
         The registry the dicts are resolved against.
 
     Returns
     -------
-    Any
+    object
         A new list with one entry per input entry, or the input unchanged when
         it is not a list or a tuple.
 
@@ -372,7 +396,7 @@ def dispatch(value: Any, registry: Registry) -> Any:
     if not isinstance(value, (list, tuple)):
         return value
     known = registry.types()
-    resolved: list[Any] = []
+    resolved: list[object] = []
     for i, item in enumerate(value):
         if isinstance(item, registry.base):
             if type(item) is registry.base:

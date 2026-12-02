@@ -76,6 +76,19 @@ def find_conflict(problem: Problem, names: Sequence[str] | None = None) -> Infea
     else:
         names = list(names)
 
+    # Pin bound constraints that supply the big-M of discrete constraints
+    has_discrete = any(getattr(c, "requires_integer", False) for c in problem.constraints)
+    pinned_names: set[str] = set()
+    if has_discrete:
+        from .constraints.holding import AssetBounds
+        from .constraints.trade import TradeBounds
+        for constraint in problem.constraints:
+            if constraint.soft is None and constraint.priority is None and isinstance(constraint, (AssetBounds, TradeBounds)):
+                pinned_names.add(constraint.name)
+
+    # Candidates for deletion: not pinned
+    candidates = [n for n in names if n not in pinned_names]
+
     def test(subset: list[str]) -> str:
         compiled = compile_problem(problem, subset, feasibility=True)
         raw, _, _ = run(compiled.cvx, problem.settings)
@@ -92,9 +105,9 @@ def find_conflict(problem: Problem, names: Sequence[str] | None = None) -> Infea
                 "problem (try another solver or rescale)"
             ),
         )
-    keep = list(names)
+    keep = list(candidates)
     uncertain = False
-    for name in names:
+    for name in candidates:
         candidate = [other for other in keep if other != name]
         solves += 1
         raw = test(candidate)
@@ -102,13 +115,17 @@ def find_conflict(problem: Problem, names: Sequence[str] | None = None) -> Infea
             keep = candidate
         elif raw not in _CONCLUSIVE:
             uncertain = True
+    # Add pinned names to the conflict set, preserving order
+    conflict_set = [n for n in names if n in set(keep) or n in pinned_names]
     tail = (
         "each one is needed for this conflict (other conflicts may exist)"
         if not uncertain
         else "the set may not be minimal because some subset solves were inconclusive"
     )
+    if pinned_names:
+        tail += f"; bounds {sorted(pinned_names)} supply the big-M of the discrete constraints and are kept in every subset"
     return InfeasibilityReport(
-        conflict_set=keep,
+        conflict_set=conflict_set,
         solves=solves,
-        message=f"infeasible: constraints [{', '.join(keep)}] cannot all hold together; {tail}",
+        message=f"infeasible: constraints [{', '.join(conflict_set)}] cannot all hold together; {tail}",
     )

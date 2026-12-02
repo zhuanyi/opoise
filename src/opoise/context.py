@@ -137,7 +137,13 @@ class CompileContext:
     impact_power: float | None
     cost_curves: dict[int, list[tuple[float, float]]] | None
     convexified: list[str] | None
+    integer: bool
+    lo: np.ndarray | None
+    hi: np.ndarray | None
+    structural: list
     _transaction_cost_cache: cp.Expression | None
+    _held_cache: tuple | None
+    _traded_cache: tuple | None
 
     def __init__(self, problem: Problem, w_ref: np.ndarray | None = None) -> None:
         """Slice the problem's data and create the weight variable.
@@ -230,6 +236,295 @@ class CompileContext:
             self.cost_curves = cost_curves
             self.convexified = convexified
         self._transaction_cost_cache = None
+        # Discrete constraint support
+        self.integer = any(getattr(c, "requires_integer", False) for c in problem.constraints)
+        if self.integer:
+            from .constraints.discrete import weight_bounds as _weight_bounds
+            self.lo, self.hi = _weight_bounds(problem)
+        else:
+            self.lo = None
+            self.hi = None
+        self.structural: list[cp.Constraint] = []
+        self._held_cache = None
+        self._traded_cache = None
+
+    def held(self) -> cp.Expression:
+        """Return the held-indicator vector h in {0,1}^n.
+
+        h_i = 1 when asset i may be non-zero. The defining rows are appended
+        to self.structural. For long-only assets (lo >= 0): w_i <= hi_i * z^+_i,
+        h_i = z^+_i. For short-only (hi <= 0): mirrored. For long-short
+        (lo < 0 < hi): w = p - q, p <= hi * z^+, q <= -lo * z^-, z^+ + z^- <= 1,
+        h = z^+ + z^-.
+
+        For assets whose relevant bound is not finite (hi = +inf for long-only,
+        lo = -inf for short-only, or either side inf for mixed), no big-M row
+        is built and h_i is the constant 1. V3 guarantees every covered asset
+        has finite bounds, so these entries are never read by a constraint.
+
+        Returns
+        -------
+        cvxpy.Expression
+            Affine (n,) expression of binary indicators.
+        """
+        if self._held_cache is not None:
+            return self._held_cache[0]
+        import cvxpy as cp
+        n = self.n
+        lo = self.lo
+        hi = self.hi
+        z_plus = cp.Variable(n, boolean=True, name="z_plus")
+        z_minus = cp.Variable(n, boolean=True, name="z_minus")
+        # Check if all assets are long-only (lo >= 0)
+        all_long_only = np.all(lo >= 0)
+        all_short_only = np.all(hi <= 0)
+        if all_long_only:
+            # Vectorized: w <= hi * z^+
+            # For assets with hi = +inf, use constant indicator 1 (no big-M row).
+            # V3 guarantees covered assets have finite bounds; exempt assets
+            # (per_asset = 0.0) are not read by any constraint.
+            finite_hi = np.isfinite(hi)
+            if finite_hi.all():
+                self.structural.append(self.w <= cp.multiply(hi, z_plus))
+                h = z_plus
+            else:
+                h_parts = []
+                for i in range(n):
+                    if np.isfinite(hi[i]):
+                        self.structural.append(self.w[i] <= hi[i] * z_plus[i])
+                        h_parts.append(z_plus[i])
+                    else:
+                        # Unbounded upper: constant indicator 1, no big-M row.
+                        # Safe only because models.py V3 requires finite bounds on every asset a discrete constraint covers.
+                        h_parts.append(1.0)
+                h = cp.hstack(h_parts)
+            p = self.w
+            q = cp.Constant(np.zeros(n))
+        elif all_short_only:
+            # Vectorized: w >= lo * z^-
+            # For assets with lo = -inf, use constant indicator 1 (no big-M row).
+            finite_lo = np.isfinite(lo)
+            if finite_lo.all():
+                self.structural.append(self.w >= cp.multiply(lo, z_minus))
+                h = z_minus
+            else:
+                h_parts = []
+                for i in range(n):
+                    if np.isfinite(lo[i]):
+                        self.structural.append(self.w[i] >= lo[i] * z_minus[i])
+                        h_parts.append(z_minus[i])
+                    else:
+                        # Unbounded lower: constant indicator 1, no big-M row.
+                        # Safe only because models.py V3 requires finite bounds on every asset a discrete constraint covers.
+                        h_parts.append(1.0)
+                h = cp.hstack(h_parts)
+            p = cp.Constant(np.zeros(n))
+            q = -self.w
+        else:
+            # Mixed: per-asset formulation
+            h_parts = []
+            p_parts = []
+            q_parts = []
+            for i in range(n):
+                lo_i = float(lo[i])
+                hi_i = float(hi[i])
+                # Check if bounds are finite for big-M rows
+                lo_finite = np.isfinite(lo_i)
+                hi_finite = np.isfinite(hi_i)
+                if lo_i >= 0:
+                    if hi_finite:
+                        self.structural.append(self.w[i] <= hi_i * z_plus[i])
+                    h_parts.append(z_plus[i] if hi_finite else 1.0)
+                    p_parts.append(self.w[i])
+                    q_parts.append(cp.Constant(0.0))
+                elif hi_i <= 0:
+                    if lo_finite:
+                        self.structural.append(self.w[i] >= lo_i * z_minus[i])
+                    h_parts.append(z_minus[i] if lo_finite else 1.0)
+                    p_parts.append(cp.Constant(0.0))
+                    q_parts.append(-self.w[i])
+                else:
+                    # lo < 0 < hi: need both bounds finite for big-M
+                    if lo_finite and hi_finite:
+                        p_i = cp.Variable(nonneg=True, name=f"p_{i}")
+                        q_i = cp.Variable(nonneg=True, name=f"q_{i}")
+                        self.structural.append(self.w[i] == p_i - q_i)
+                        self.structural.append(p_i <= hi_i * z_plus[i])
+                        self.structural.append(q_i <= (-lo_i) * z_minus[i])
+                        self.structural.append(z_plus[i] + z_minus[i] <= 1)
+                        h_parts.append(z_plus[i] + z_minus[i])
+                        p_parts.append(p_i)
+                        q_parts.append(q_i)
+                    else:
+                        # Unbounded: constant indicator 1, no big-M rows.
+                        # Safe only because models.py V3 requires finite bounds on every asset a discrete constraint covers.
+                        h_parts.append(1.0)
+                        p_parts.append(cp.Constant(0.0))
+                        q_parts.append(cp.Constant(0.0))
+            h = cp.hstack(h_parts)
+            p = cp.hstack(p_parts)
+            q = cp.hstack(q_parts)
+        self._held_cache = (h, z_plus, z_minus, p, q)
+        return h
+
+    def held_parts(self) -> tuple[cp.Expression, cp.Expression, cp.Variable, cp.Variable]:
+        """Return (p, q, z_plus, z_minus) from the same cached split held() builds.
+
+        For long-only assets: p = w, q = 0. For short-only: mirrored.
+        For long-short: w = p - q, p, q >= 0.
+
+        Returns
+        -------
+        tuple of (cvxpy.Expression, cvxpy.Expression, cvxpy.Variable, cvxpy.Variable)
+            (p, q, z_plus, z_minus) where p and q are the positive/negative
+            parts of w, and z_plus/z_minus are the binary indicators.
+        """
+        # Ensure held() has been called to populate the cache
+        self.held()
+        assert self._held_cache is not None
+        _h, z_plus, z_minus, p, q = self._held_cache
+        return p, q, z_plus, z_minus
+
+    def traded(self) -> cp.Expression:
+        """Return the traded-indicator vector g in {0,1}^n.
+
+        g_i = 1 when asset i may have a non-zero trade t_i = w_i - w0_i.
+        The defining rows are appended to self.structural. Uses the same
+        split construction as held() but on t = w - w0 with trade bounds
+        [lo - w0, hi - w0].
+
+        For assets whose relevant trade bound is not finite (hi - w0 = +inf
+        for buy-only, lo - w0 = -inf for sell-only, or either side inf for
+        mixed), no big-M row is built and g_i is the constant 1. V3 guarantees
+        every covered asset has finite bounds, so these entries are never read
+        by a constraint.
+
+        Returns
+        -------
+        cvxpy.Expression
+            Affine (n,) expression of binary indicators.
+        """
+        if self._traded_cache is not None:
+            return self._traded_cache[0]
+        import cvxpy as cp
+        n = self.n
+        lo = self.lo
+        hi = self.hi
+        w0 = self.w0
+        # Trade bounds
+        lo_t = lo - w0  # lower bound on trade
+        hi_t = hi - w0  # upper bound on trade
+        y_plus = cp.Variable(n, boolean=True, name="y_plus")
+        y_minus = cp.Variable(n, boolean=True, name="y_minus")
+        t = self.w - self.w0
+        # Check trade bound signs
+        all_buy_only = np.all(lo_t >= -1e-12)  # can only buy (or stay)
+        all_sell_only = np.all(hi_t <= 1e-12)  # can only sell (or stay)
+        if all_buy_only:
+            # t >= 0 (effectively), t <= hi_t * y+
+            # For assets with hi_t = +inf, use constant indicator 1 (no big-M row).
+            finite_hi_t = np.isfinite(hi_t)
+            if finite_hi_t.all():
+                self.structural.append(t <= cp.multiply(hi_t, y_plus))
+                g = y_plus
+            else:
+                g_parts = []
+                for i in range(n):
+                    if np.isfinite(hi_t[i]):
+                        self.structural.append(t[i] <= hi_t[i] * y_plus[i])
+                        g_parts.append(y_plus[i])
+                    else:
+                        # Unbounded upper trade: constant indicator 1, no big-M row.
+                        # Safe only because models.py V3 requires finite bounds on every asset a discrete constraint covers.
+                        g_parts.append(1.0)
+                g = cp.hstack(g_parts)
+            a = t
+            c = cp.Constant(np.zeros(n))
+        elif all_sell_only:
+            # t <= 0 (effectively), -t <= -lo_t * y-
+            # For assets with lo_t = -inf, use constant indicator 1 (no big-M row).
+            finite_lo_t = np.isfinite(lo_t)
+            if finite_lo_t.all():
+                self.structural.append(t >= cp.multiply(lo_t, y_minus))
+                g = y_minus
+            else:
+                g_parts = []
+                for i in range(n):
+                    if np.isfinite(lo_t[i]):
+                        self.structural.append(t[i] >= lo_t[i] * y_minus[i])
+                        g_parts.append(y_minus[i])
+                    else:
+                        # Unbounded lower trade: constant indicator 1, no big-M row.
+                        # Safe only because models.py V3 requires finite bounds on every asset a discrete constraint covers.
+                        g_parts.append(1.0)
+                g = cp.hstack(g_parts)
+            a = cp.Constant(np.zeros(n))
+            c = -t
+        else:
+            # Mixed: per-asset formulation
+            g_parts = []
+            a_parts = []
+            c_parts = []
+            for i in range(n):
+                lo_t_i = float(lo_t[i])
+                hi_t_i = float(hi_t[i])
+                lo_t_finite = np.isfinite(lo_t_i)
+                hi_t_finite = np.isfinite(hi_t_i)
+                if lo_t_i >= -1e-12:
+                    # Can only buy
+                    if hi_t_finite:
+                        self.structural.append(t[i] <= hi_t_i * y_plus[i])
+                    g_parts.append(y_plus[i] if hi_t_finite else 1.0)
+                    a_parts.append(t[i])
+                    c_parts.append(cp.Constant(0.0))
+                elif hi_t_i <= 1e-12:
+                    # Can only sell
+                    if lo_t_finite:
+                        self.structural.append(t[i] >= lo_t_i * y_minus[i])
+                    g_parts.append(y_minus[i] if lo_t_finite else 1.0)
+                    a_parts.append(cp.Constant(0.0))
+                    c_parts.append(-t[i])
+                else:
+                    # lo_t < 0 < hi_t: need both bounds finite for big-M
+                    if lo_t_finite and hi_t_finite:
+                        a_i = cp.Variable(nonneg=True, name=f"a_{i}")
+                        c_i = cp.Variable(nonneg=True, name=f"c_{i}")
+                        self.structural.append(t[i] == a_i - c_i)
+                        self.structural.append(a_i <= hi_t_i * y_plus[i])
+                        self.structural.append(c_i <= (-lo_t_i) * y_minus[i])
+                        self.structural.append(y_plus[i] + y_minus[i] <= 1)
+                        g_parts.append(y_plus[i] + y_minus[i])
+                        a_parts.append(a_i)
+                        c_parts.append(c_i)
+                    else:
+                        # Unbounded: constant indicator 1, no big-M rows.
+                        # Safe only because models.py V3 requires finite bounds on every asset a discrete constraint covers.
+                        g_parts.append(1.0)
+                        a_parts.append(cp.Constant(0.0))
+                        c_parts.append(cp.Constant(0.0))
+            g = cp.hstack(g_parts)
+            a = cp.hstack(a_parts)
+            c = cp.hstack(c_parts)
+        self._traded_cache = (g, y_plus, y_minus, a, c)
+        return g
+
+    def traded_parts(self) -> tuple[cp.Expression, cp.Expression, cp.Variable, cp.Variable]:
+        """Return (a, c, y_plus, y_minus) from the same cached split traded() builds.
+
+        For buy-only assets: a = t, c = 0. For sell-only: mirrored.
+        For mixed: t = a - c, a, c >= 0.
+
+        Returns
+        -------
+        tuple of (cvxpy.Expression, cvxpy.Expression, cvxpy.Variable, cvxpy.Variable)
+            (a, c, y_plus, y_minus) where a and c are the positive/negative
+            parts of t = w - w0, and y_plus/y_minus are the binary indicators.
+        """
+        # Ensure traded() has been called to populate the cache
+        self.traded()
+        assert self._traded_cache is not None
+        _g, y_plus, y_minus, a, c = self._traded_cache
+        return a, c, y_plus, y_minus
 
     def x(self, active: bool) -> cp.Expression:
         """Return the weights or the active weights.
@@ -397,7 +692,7 @@ class CompileContext:
                 if self.impact_power == 2.0:
                     parts.append(cp.sum(cp.multiply(k, cp.square(t[sel]))))
                 else:
-                    parts.append(k @ cp.power(cp.abs(t[sel]), 1.5, approx=False))
+                    parts.append(k @ cp.power(cp.abs(t[sel]), 1.5, approx=self.integer))
             # Hinge-form curve part: m0 @ |t| + delta @ pos(|t|[rows] - breaks)
             if self.cost_curves:
                 m0 = np.zeros(self.n, dtype=float)

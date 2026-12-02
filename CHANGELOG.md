@@ -6,6 +6,78 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-01
+
+### Fixed
+
+- A cardinality lower bound of zero (`Cardinality(lower=0)` or
+  `CountBounds(lower=0)`) no longer requires a `MinHolding` constraint and
+  is accepted by the heuristic method, matching the behaviour of an unset
+  lower bound.
+- The `register_constraint` and `register_objective` decorators now preserve
+  the decorated class's type for type checkers.
+- `ConstraintBase` and `ObjectiveBase` now declare the type tag for type
+  checkers, so `.type` on a value typed as either base (for example an entry
+  of `problem.constraints` or `problem.objective`) is a `str` instead of an
+  unknown attribute. Type checkers also see both classes and their subclasses
+  as frozen, which they already are at run time, so assigning to a field of a
+  constraint or an objective term is reported as a type error. Nothing changes
+  at run time and dumps are unchanged.
+- `Row.expr` is annotated as `cvxpy.Expression`, `CompiledProblem.penalty` as
+  `cvxpy.Expression | float`, and `opoise.registry.dispatch` takes and returns
+  `object`; all three were `Any`. Code that uses the result of `dispatch` as a
+  specific type must now narrow it first, for example with `isinstance`.
+
+## [0.9.0] - 2026-12-01
+
+### Added
+
+- Mixed-integer plumbing and `Cardinality` constraint. Problems with
+  discrete constraints (binary or integer variables) are solved by SCIP
+  through the optional extra `opoise[mip]` (PySCIPOpt 6.3.0), then polished:
+  the discrete pattern is fixed and the remaining convex problem is re-solved
+  by the continuous solver, returning accurate weights and conditional duals.
+  `MipSettings` on `SolverSettings.mip` controls the MIP solver (time limit,
+  gap, polish). `Result.mip: MipReport` reports the stop reason, gap, held
+  and traded names. `Cardinality` caps the number of held names.
+  Big-M rows come from the problem's own hard weight bounds; validation
+  refuses discrete constraints without finite bounds (V3). Share-of-risk caps
+  cannot be combined with discrete constraints (V4). The 3/2-power market
+  impact switches to a SOC tower in the MIP stage (SCIP refuses the power
+  cone) and back to the power cone in the polish.
+- `MinHolding` constraint: semicontinuous weights, every covered weight is
+  zero or at least `size` in absolute value. `Cardinality` gains a `lower`
+  field; a lower count requires a `MinHolding` covering every counted asset
+  (V7). `GroupCardinality` constraint: count bounds per attribute group.
+  `CountBounds` helper model for group count bounds.
+- `MinTradeSize` constraint: every covered trade is zero or at least `size`
+  in absolute value. `TradeCount` constraint: at most K assets traded;
+  relaxable (soft/priority allowed). Trade indicators share one cached split
+  of t = w − w0 with binaries built once. The polish pins traded/untraded
+  assets the same way it pins held/unheld assets. `PostTrade` cannot be
+  combined with `MinTradeSize` (V8): the constraint already enforces the
+  minimum in the solve.
+- `RoundLots` constraint: every lotted trade is a whole number of lots
+  (t = lot × k, k integer). `lot_size(shares, price, portfolio_value)`
+  converts adapter inputs to a NAV fraction. With `allow_close=True`
+  (default) a position may be closed in full whatever its size (odd-lot
+  liquidation). The polish pins lotted held assets at their MIP weight.
+- Relax-and-fix heuristic (`MipSettings(method="heuristic")`): solver-free
+  method for problems with discrete constraints. Pass 0 solves the
+  relaxation; each pass fixes assets that violate the discrete rules and
+  re-solves. Handles upper name counts, minimum holdings, minimum trades
+  and trade counts; refuses lower name counts and round lots. `MipReport`
+  gains `iterations` (fix passes) and `stop` gains `"converged"` and
+  `"max_iter"`.
+- Version 0.9.0: new public surface (discrete constraints, heuristic),
+  every 0.8.0 problem and file unchanged.
+
+### Fixed
+
+- Polished mixed-integer objective no longer double-counts continuous soft
+  penalties.  The polish solve's objective already contains continuous soft
+  penalties; only discrete constraint penalties are now added.
+
 ## [0.8.1] - 2026-11-30
 
 ### Fixed

@@ -7,9 +7,12 @@ so importing it never loads the solver stack.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING
 
 import numpy as np
+
+if TYPE_CHECKING:
+    import cvxpy as cp
 
 
 @dataclass
@@ -40,7 +43,7 @@ class Row:
 
     constraint: str
     labels: list[str]
-    expr: Any
+    expr: cp.Expression
     lower: np.ndarray
     upper: np.ndarray
     convex: bool = False

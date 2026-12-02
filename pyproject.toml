@@ -15,9 +15,12 @@ dependencies = ["cvxpy>=1.9,<2", "clarabel>=0.11", "numpy>=2.0", "scipy>=1.13", 
 # Commercial solver (MOSEK), licensed by the user: deliberately outside the licence
 # allowlist and the constraint pins, which cover the default install only.
 mosek = ["mosek"]
+# Mixed-integer solver for discrete constraints (SCIP; Apache-2.0 solver, wheel bundles
+# third-party libraries, see the licence review).
+mip = ["pyscipopt>=6.3"]
 
 [dependency-groups]
-dev = ["pytest", "ruff"]
+dev = ["pytest", "ruff", "pyscipopt"]
 docs = ["mkdocs", "mkdocstrings[python]"]
 
 [tool.uv]
@@ -26,7 +29,7 @@ default-groups = ["dev", "docs"]
 constraint-dependencies = [
     "cvxpy==1.9.3", "clarabel==0.11.1", "osqp==1.1.3", "scs==3.3.2", "numpy==2.5.5", "scipy==1.18.1",
     "pydantic==2.14.4", "pyyaml==6.0.4", "pytest==9.2.0", "ruff==0.17.6", "mkdocs==1.6.1",
-    "mkdocstrings==1.0.8", "mkdocstrings-python==2.0.11",
+    "mkdocstrings==1.0.8", "mkdocstrings-python==2.0.11", "pyscipopt==6.3.0",
 ]
 
 [tool.setuptools.dynamic]
@@ -48,4 +51,4 @@ extend-select = ["D"]  # keep ruff defaults (E4, E7, E9, F) and add pydocstyle
 convention = "numpy"
 
 [tool.ruff.lint.per-file-ignores]
-"tests/*" = ["D"]
+"tests/*" = ["D", "RUF015"]

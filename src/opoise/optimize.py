@@ -25,7 +25,7 @@ from .models import Problem
 from .result import ConstraintRowReport, Diagnostics, Result, Status
 from .soft import penalty_value
 
-_STATUS = {
+_STATUS: dict[str, Status] = {
     "optimal": "optimal",
     "optimal_inaccurate": "optimal_inaccurate",
     "infeasible": "infeasible",
@@ -290,6 +290,10 @@ def solve(problem: Problem) -> Result:
         )
         # shortcut: model_copy skips re-validation; only post_trade changed
         return apply_post_trade(problem, solve(core), spec)
+    if any(getattr(constraint, "requires_integer", False) for constraint in problem.constraints):
+        from .mip import solve_mip
+
+        return solve_mip(problem)
     if any(constraint.requires_sca for constraint in problem.constraints):
         from .sca import solve_sca
 

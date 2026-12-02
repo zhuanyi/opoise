@@ -66,11 +66,11 @@ def floor_class(cat):
 
 def test_discovered_categories_and_types():
     assert {c.name for c in categories("constraint")} == {
-        "BUDGET", "COST", "HOLDING", "TRADE", "TURNOVER", "RISK", "EXPOSURE", "LINEAR"}
+        "BUDGET", "COST", "HOLDING", "TRADE", "TURNOVER", "RISK", "EXPOSURE", "LINEAR", "DISCRETE"}
     assert set(constraint_types()) == {
         "budget", "asset_bounds", "trade_bounds", "turnover", "group_bounds", "group_risk_cap",
         "group_risk_share_cap", "beta_bounds", "risk_cap", "factor_exposure_bounds", "linear_bounds",
-        "transaction_cost_cap"}
+        "transaction_cost_cap", "cardinality", "group_cardinality", "min_holding", "min_trade_size", "trade_count", "round_lots"}
     assert set(constraint_types("HOLDING")) == {"asset_bounds", "group_bounds"}
 
 def test_register_unregister_and_duplicate(registry):

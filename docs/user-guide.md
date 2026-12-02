@@ -512,6 +512,225 @@ print(result.status, round(result.weights[first] + result.weights[second], 6))
 The coefficients name assets and default to 0, so the row bounds any basket,
 funding split or hand-made exposure.
 
+## Discrete constraints
+
+A problem with a discrete constraint is a mixed-integer program. The available
+discrete constraints are `Cardinality`, `MinHolding`, `GroupCardinality`,
+`MinTradeSize`, `TradeCount` and `RoundLots`. Opoise solves it in two stages: a
+mixed-integer solver finds the discrete pattern (which names are held, which
+are traded), then the continuous solver polishes the weights with the pattern
+fixed.
+
+### Installing the solver
+
+The mixed-integer solver is SCIP, an open-source solver bundled in the
+`opoise[mip]` extra:
+
+```bash
+pip install 'opoise[mip]'
+```
+
+Without the extra, `import opoise` and every continuous solve work as before;
+a problem with a discrete constraint raises `SolverNotAvailableError` with
+install instructions. Alternatively, set `MipSettings(method="heuristic")` to
+use the solver-free relax-and-fix heuristic, which handles upper name counts,
+minimum holdings, minimum trades and trade counts (but not lower counts or
+round lots).
+
+### Cardinality: limit the number of names
+
+```python
+from opoise import (AssetBounds, Bounds, Budget, Cardinality, MipSettings,
+                    Problem, RiskTerm, SolverSettings, solve, synthetic_data)
+
+data = synthetic_data()
+ids = [a.id for a in data.universe.assets]
+bounds = AssetBounds(name="bounds", per_asset={i: Bounds(lower=0, upper=0.10) for i in ids})
+problem = Problem(
+    universe=data.universe, risk_model=data.risk_model,
+    objective=[RiskTerm(aversion=1.0)],
+    constraints=[Budget(name="budget"), bounds,
+                 Cardinality(name="card", upper=30)],
+    settings=SolverSettings(mip=MipSettings(time_limit=120)),
+)
+result = solve(problem)
+print(result.status, result.mip.stop, len([w for w in result.weights.values() if abs(w) > 1e-8]))
+```
+
+Output:
+
+```
+optimal gap 17
+```
+
+`Cardinality(upper=30)` caps the portfolio at 30 names.
+
+### Minimum holdings: semicontinuous weights
+
+`MinHolding` enforces that every covered weight is either zero or at least
+`size` in absolute value: semicontinuous weights. This prevents the solver
+from holding tiny positions that are not worth the transaction cost.
+
+```python
+from opoise import (AssetBounds, Bounds, Budget, MinHolding, MipSettings,
+                    Problem, RiskTerm, SolverSettings, solve, synthetic_data)
+
+data = synthetic_data()
+ids = [a.id for a in data.universe.assets]
+bounds = AssetBounds(name="bounds", per_asset={i: Bounds(lower=0, upper=0.10) for i in ids})
+problem = Problem(
+    universe=data.universe, risk_model=data.risk_model,
+    objective=[RiskTerm(aversion=1.0)],
+    constraints=[Budget(name="budget"), bounds,
+                 MinHolding(name="mh", size=0.01)],
+    settings=SolverSettings(mip=MipSettings()),
+)
+result = solve(problem)
+print(result.status, len([w for w in result.weights.values() if abs(w) > 1e-8]))
+```
+
+Output:
+
+```
+optimal 11
+```
+
+Every held name has weight at least 0.01 (1% of NAV). Use `per_asset` to set
+different minimums per asset or to exempt an asset with size 0.
+
+### Per-group counts
+
+`GroupCardinality` bounds the count of held names per attribute group, e.g.
+"at most 3 names per sector".
+
+```python
+from opoise import (AssetBounds, Bounds, Budget, CountBounds, GroupCardinality,
+                    MipSettings, Problem, RiskTerm, SolverSettings, solve, synthetic_data)
+
+data = synthetic_data()
+ids = [a.id for a in data.universe.assets]
+bounds = AssetBounds(name="bounds", per_asset={i: Bounds(lower=0, upper=0.10) for i in ids})
+problem = Problem(
+    universe=data.universe, risk_model=data.risk_model,
+    objective=[RiskTerm(aversion=1.0)],
+    constraints=[Budget(name="budget"), bounds,
+                 GroupCardinality(name="gc", attribute="sector",
+                                  bounds={"S0": CountBounds(upper=3),
+                                          "S1": CountBounds(upper=3),
+                                          "S2": CountBounds(upper=3)})],
+    settings=SolverSettings(mip=MipSettings()),
+)
+result = solve(problem)
+print(result.status)
+```
+
+Output:
+
+```
+optimal
+```
+
+### Why a lower count above zero needs a minimum
+
+A `Cardinality(lower=L)` constraint says "hold at least L names". Without a
+`MinHolding`, the solver could count a name with weight 1e-10 as "held".
+With `MinHolding(size=m)`, every counted name has weight at least m, so the
+count is meaningful. Opoise validates this: a `Cardinality` with a lower
+bound above 0 requires a `MinHolding` covering every counted asset. A lower
+bound of 0 constrains nothing and is accepted without a `MinHolding`.
+
+### Minimum trade size: `MinTradeSize`
+
+A `MinTradeSize` constraint enforces in the solve what the post-trade filter
+approximates after it: every trade is either zero or at least `size` in
+absolute value. Typical 0.001–0.005 (a few basis points of NAV, below which a
+ticket is not worth the execution cost). Use the constraint when the filter's
+heuristic leaves too much value on the table; the constraint is exact but
+slower (a mixed-integer solve).
+
+A `PostTrade` filter and a `MinTradeSize` constraint on the same problem are
+refused: the constraint already enforces the minimum in the solve.
+
+### Trade count: `TradeCount`
+
+A `TradeCount(upper=K)` constraint limits the number of assets traded to at
+most K. The constraint is relaxable: it can be soft (penalty per extra trade)
+or prioritised. Typical: 40–100 trades for a large rebalance.
+
+### Round lots: `RoundLots`
+
+A `RoundLots` constraint requires every lotted trade to be a whole number of
+lots. The lot size is shares per lot × price / NAV; the `lot_size` helper
+converts adapter inputs:
+
+```python
+from opoise import lot_size
+lot = lot_size(shares=100, price=50.0, portfolio_value=1_000_000)
+# lot = 0.005
+```
+
+A budget equality with lots on every asset is hard to satisfy; use a cash
+asset without a lot or a `LinearBounds` range on the total instead of an
+exact `Budget`. With `allow_close=True` (the default) a position may also be
+closed in full whatever its size (odd-lot liquidation).
+
+### MipSettings
+
+`SolverSettings.mip` controls the mixed-integer stage:
+
+| Field | Default | Meaning |
+|---|---|---|
+| `solver` | `"SCIP"` | Mixed-integer solver; only SCIP is supported |
+| `time_limit` | `60.0` | Wall-clock seconds per MIP solve; `None` for no limit |
+| `gap` | `1e-4` | Relative optimality gap at which the solver may stop |
+| `polish` | `True` | Re-solve with the continuous solver after fixing the pattern |
+| `options` | `{}` | SCIP parameters passed through, e.g. `{"limits/nodes": 1000}` |
+| `method` | `"exact"` | `"exact"` (branch-and-bound, needs SCIP) or `"heuristic"` (solver-free relax-and-fix) |
+| `max_iter` | `10` | Maximum fix passes for the heuristic method |
+
+### Choosing exact vs heuristic
+
+The exact method (`method="exact"`) finds the proven optimum (to the stated
+gap) but needs SCIP installed. The heuristic method (`method="heuristic"`)
+works without SCIP and is faster for very large problems, but may not find
+the optimum. The heuristic handles upper name counts, minimum holdings,
+minimum trades and trade counts; it refuses lower name counts and round lots
+with `SolverCapabilityError`. Reading `result.mip`: `method` reports which
+path ran, `stop` is `"converged"` (every discrete rule holds) or
+`"max_iter"` (status `optimal_inaccurate`, message lists the row labels
+still violated), `best_bound` is the continuous relaxation optimum, `gap` is
+the relative gap to the best bound, `iterations` counts the fix passes.
+
+### Why tight bounds matter
+
+Discrete constraints use big-M indicator rows: a binary variable `z` switches a
+weight on or off. For a long-only asset, `0 ≤ w ≤ hi · z`, so `z = 0` forces
+`w = 0` and `z = 1` lets `w` range up to its bound. The general case splits
+the weight into positive and negative parts, each gated by its own binary. The
+big-M is the bound itself, so **tight finite bounds on every asset are
+required**. Without them the indicator rows are unbounded and the solver
+cannot proceed.
+
+Hard `AssetBounds` or `TradeBounds` supply the big-M; soft or prioritised
+bounds do not count. A problem without finite bounds on every asset raises a
+validation error that names the constraint, lists up to five missing assets
+with their missing sides (then `(+N more)` if there are more), and suggests a
+hard `AssetBounds` or `TradeBounds`.
+
+### Polish and duals
+
+With `polish=True` (the default), the continuous solver re-solves with the
+discrete pattern fixed. The reported weights, objective and duals are the
+polished ones: duals are the sensitivity of the optimal objective to the row
+bounds, conditional on the pattern. Count rows and empty rows report
+`dual=None`. Without polish, every dual is `None`. For the heuristic method,
+the heuristic always ends on a continuous solve with the pattern fixed, so
+`polish` is ignored and `MipReport.polished` is True.
+
+At a bound where the optimal pattern switches, the value function has a kink
+and no dual exists; the report gives the one-sided value of the current
+pattern.
+
 ## When a problem is infeasible
 
 An infeasible problem returns status `infeasible` with no weights, and, unless
@@ -720,7 +939,17 @@ status is `infeasible` and the conflict set names hard constraints only.
 
 ## Minimum trade size
 
-An optimizer can leave trades too small to execute. A post-trade specification
+An optimizer can leave trades too small to execute. There are two ways to
+handle this. The post-trade filter described below is a heuristic that removes
+every trade smaller than `min_trade` after the solve; it never changes the
+main result. The `MinTradeSize` constraint is exact: it enforces the minimum
+in the mixed-integer solve itself, so every trade in the reported weights is
+either zero or at least `size`. The constraint is slower but gives a better
+objective when small trades are costly.
+
+### Post-trade filter
+
+A post-trade specification
 removes every trade smaller than `min_trade` (a fraction of NAV) after the
 solve and reports the filtered portfolio next to the optimum. Three modes:
 
@@ -1222,6 +1451,13 @@ non-DCP row with the constraint name and its type. Row labels must be unique
 across the problem, because the report and the duals are keyed by label; prefix
 every label with the constraint name, as the built-in constraints do. A label
 that repeats makes compilation fail with an error naming both constraints.
+
+For a type checker, `ConstraintBase` and `ObjectiveBase` declare `type` as a
+`str`, so `constraint.type` type-checks on any constraint and each class
+narrows it to its own `Literal`. Both bases are also declared frozen, as they
+are at run time: a subclass needs no extra keyword, and assigning to a field of
+a constraint or an objective term is reported as an error. Both bases are for
+subclassing only and are never constructed directly.
 
 An objective term uses `ObjectiveBase` and `@register_objective`. The
 compiler minimises the sum of the terms, so every term must build a convex

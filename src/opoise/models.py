@@ -358,6 +358,48 @@ class PostTrade(BaseModel):
     max_iter: int = Field(default=10, ge=1, strict=True)
 
 
+class MipSettings(BaseModel):
+    """Settings for the mixed-integer solver stage.
+
+    A problem with a discrete constraint (Cardinality, MinHolding, ...) is
+    first solved by a mixed-integer solver (SCIP), then polished: the discrete
+    pattern is fixed and the remaining convex problem is re-solved by the
+    continuous solver.
+
+    Attributes
+    ----------
+    solver : str
+        Mixed-integer solver; only "SCIP" is supported.
+    method : str
+        "exact" for branch-and-bound (needs SCIP), "heuristic" for the
+        solver-free relax-and-fix method.
+    time_limit : float or None
+        Wall-clock seconds per mixed-integer solve; None means no limit.
+    gap : float
+        Relative optimality gap at which the solver may stop; 1e-4 means
+        stop within 0.01 % of the bound.
+    polish : bool
+        Fix the discrete pattern and re-solve with the continuous solver;
+        gives accurate weights and conditional duals. For the heuristic
+        method, the heuristic always ends on a continuous solve with the
+        pattern fixed, so `polish` is ignored and `MipReport.polished` is True.
+    options : dict
+        SCIP parameters passed through, e.g. {"limits/nodes": 1000}.
+    max_iter : int
+        Maximum fix passes for the heuristic method.
+    """
+
+    model_config = _CONFIG
+
+    solver: Literal["SCIP"] = "SCIP"
+    method: Literal["exact", "heuristic"] = "exact"
+    time_limit: float | None = Field(default=60.0, gt=0)
+    gap: float = Field(default=1e-4, ge=0)
+    polish: bool = True
+    options: dict[str, bool | int | float | str] = {}
+    max_iter: int = Field(default=10, ge=1, strict=True)
+
+
 class SolverSettings(BaseModel):
     """Solver choice and tolerances.
 
@@ -405,6 +447,7 @@ class SolverSettings(BaseModel):
     sca_tol: float = Field(default=1e-6, gt=0)
     hierarchy_tol: float = Field(default=1e-6, gt=0)
     post_trade: PostTrade | None = Field(default=None, exclude_if=lambda value: value is None)
+    mip: MipSettings | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class Problem(BaseModel):
@@ -626,6 +669,153 @@ class Problem(BaseModel):
                 for asset_id in constraint.coefficients:
                     if asset_id not in id_set:
                         raise ValueError(f"constraint '{constraint.name}': unknown asset '{asset_id}'")
+            # V1: unknown asset ids in discrete constraints
+            if hasattr(constraint, "exclude"):
+                for asset_id in constraint.exclude:
+                    if asset_id not in id_set:
+                        raise ValueError(f"constraint '{constraint.name}': unknown asset '{asset_id}'")
+            if hasattr(constraint, "per_asset") and getattr(constraint, "requires_integer", False):
+                for asset_id in constraint.per_asset:
+                    if asset_id not in id_set:
+                        raise ValueError(f"constraint '{constraint.name}': unknown asset '{asset_id}'")
+            # V2: GroupCardinality joins the existing group checks
+            if getattr(constraint, "type", None) == "group_cardinality":
+                labels = {
+                    asset.attributes[constraint.attribute]
+                    for asset in self.universe.assets
+                    if constraint.attribute in asset.attributes
+                }
+                if not labels:
+                    raise ValueError(
+                        f"constraint '{constraint.name}': attribute '{constraint.attribute}' is not set on any asset"
+                    )
+                for label in constraint.bounds:
+                    if label not in labels:
+                        raise ValueError(f"constraint '{constraint.name}': unknown group '{label}'")
+            # V4: share-of-risk caps cannot be combined with discrete constraints
+            if has_share_cap and getattr(constraint, "requires_integer", False):
+                raise ValueError(
+                    f"share-of-risk caps cannot be combined with discrete constraints "
+                    f"(constraint '{constraint.name}')"
+                )
+            # V6: reserved name mip_fixed
+            if constraint.name == "mip_fixed" and any(
+                getattr(c, "requires_integer", False) for c in self.constraints
+            ):
+                raise ValueError("constraint name 'mip_fixed' is reserved for discrete solves")
+            # V8: post_trade + MinTradeSize
+            if self.settings.post_trade is not None and getattr(constraint, "type", None) == "min_trade_size":
+                raise ValueError(
+                    f"settings.post_trade cannot be combined with a min_trade_size constraint "
+                    f"('{constraint.name}'); the constraint already enforces the minimum in the solve"
+                )
+        # V9: at most one RoundLots constraint may cover any given asset.
+        # Two lot sizes on the same asset would over-determine k.
+        _lot_cover: dict[str, str] = {}  # asset_id -> first constraint name
+        for constraint in self.constraints:
+            if getattr(constraint, "type", None) != "round_lots":
+                continue
+            default_lot = getattr(constraint, "lot", None)
+            for asset_id in ids:
+                lot_val = constraint.per_asset.get(asset_id, default_lot)
+                if lot_val is not None and lot_val > 0:
+                    if asset_id in _lot_cover:
+                        raise ValueError(
+                            f"asset '{asset_id}' is covered by more than one round_lots constraint "
+                            f"('{_lot_cover[asset_id]}', '{constraint.name}')"
+                        )
+                    _lot_cover[asset_id] = constraint.name
+        # V3: discrete constraints need finite weight bounds (big-M)
+        # Check each discrete constraint's own covered set
+        has_discrete = any(getattr(c, "requires_integer", False) for c in self.constraints)
+        if has_discrete:
+            from .constraints.discrete import weight_bounds as _weight_bounds
+            lo, hi = _weight_bounds(self)
+            id_to_pos = {asset_id: pos for pos, asset_id in enumerate(ids)}
+            for constraint in self.constraints:
+                if not getattr(constraint, "requires_integer", False):
+                    continue
+                ctype = getattr(constraint, "type", None)
+                # Determine covered assets for this constraint
+                if ctype == "min_holding" or ctype == "min_trade_size":
+                    # Covered: assets with size > 0 (not exempt)
+                    covered_ids = [
+                        aid for aid in ids
+                        if constraint.per_asset.get(aid, constraint.size) > 0
+                    ]
+                elif ctype == "round_lots":
+                    # Covered: lotted assets (lot default or per_asset override)
+                    default_lot = getattr(constraint, "lot", None)
+                    covered_ids = [
+                        aid for aid in ids
+                        if constraint.per_asset.get(aid, default_lot) is not None
+                    ]
+                elif ctype == "trade_count":
+                    # Covered: all assets (counts all trades)
+                    covered_ids = list(ids)
+                elif ctype == "group_cardinality":
+                    # Covered: assets carrying the attribute
+                    covered_ids = [
+                        aid for aid, asset in zip(ids, self.universe.assets)
+                        if constraint.attribute in asset.attributes
+                    ]
+                else:
+                    # Cardinality: covered = all minus exclude
+                    exclude_set = set(getattr(constraint, "exclude", []))
+                    covered_ids = [aid for aid in ids if aid not in exclude_set]
+                # Check bounds on covered assets
+                missing = []
+                for asset_id in covered_ids:
+                    i = id_to_pos[asset_id]
+                    issues = []
+                    if not np.isfinite(lo[i]):
+                        issues.append("lower")
+                    if not np.isfinite(hi[i]):
+                        issues.append("upper")
+                    if issues:
+                        missing.append((asset_id, " and ".join(issues)))
+                if missing:
+                    shown = missing[:5]
+                    parts = [f"{aid} ({sides})" for aid, sides in shown]
+                    msg = (f"constraint '{constraint.name}' needs finite weight bounds "
+                           f"on every asset it covers (big-M); "
+                           f"missing: {', '.join(parts)}")
+                    if len(missing) > 5:
+                        msg += f" (+{len(missing) - 5} more)"
+                    msg += "; add a hard AssetBounds or TradeBounds"
+                    raise ValueError(msg)
+        # V7: a lower name count needs a MinHolding covering every counted asset
+        ids = self.universe.ids()
+        covered: set[str] = set()
+        for c in self.constraints:
+            if getattr(c, "type", None) == "min_holding":
+                for aid in ids:
+                    if c.per_asset.get(aid, c.size) > 0:
+                        covered.add(aid)
+        for constraint in self.constraints:
+            ctype = getattr(constraint, "type", None)
+            if ctype == "cardinality" and constraint.lower is not None and constraint.lower > 0:
+                exclude_set = set(getattr(constraint, "exclude", []))
+                counted = [aid for aid in ids if aid not in exclude_set]
+                uncovered = [aid for aid in counted if aid not in covered]
+                if uncovered:
+                    raise ValueError(
+                        f"constraint '{constraint.name}': a lower name count needs a min_holding "
+                        f"constraint covering every counted asset (a name at weight 0 would count as held)"
+                    )
+            elif ctype == "group_cardinality":
+                for label, cb in constraint.bounds.items():
+                    if cb.lower is not None and cb.lower > 0:
+                        counted = [
+                            aid for aid, asset in zip(ids, self.universe.assets)
+                            if asset.attributes.get(constraint.attribute) == label
+                        ]
+                        uncovered = [aid for aid in counted if aid not in covered]
+                        if uncovered:
+                            raise ValueError(
+                                f"constraint '{constraint.name}': a lower name count needs a min_holding "
+                                f"constraint covering every counted asset (a name at weight 0 would count as held)"
+                            )
         return self
 
     def add_constraint(self, constraint: ConstraintBase | dict) -> Problem:

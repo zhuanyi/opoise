@@ -16,7 +16,7 @@ from __future__ import annotations
 import time
 from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Literal
 
 import cvxpy as cp
 import numpy as np
@@ -228,7 +228,7 @@ class CompiledProblem:
     constraint_map: dict[str, list[cp.Constraint]]
     context: CompileContext
     parts: dict[str, list[RowPart]] = field(default_factory=dict)
-    penalty: Any = 0.0
+    penalty: cp.Expression | float = 0.0
 
 
 def emit_parts(row: Row) -> list[RowPart]:
@@ -439,7 +439,7 @@ def compile_problem(
     constraint_map: dict[str, list[cp.Constraint]] = {}
     constraints: list[cp.Constraint] = []
     label_owner: dict[str, str] = {}
-    penalty: Any = 0.0
+    penalty: cp.Expression | float = 0.0
     for constraint in selected:
         row = constraint.build(context)
         _check_row(constraint, row)
@@ -454,6 +454,7 @@ def compile_problem(
         compiled_parts[constraint.name] = row_parts
         constraint_map[constraint.name] = emitted
         constraints.extend(emitted)
+    constraints.extend(context.structural)
     if feasibility:
         objective = cp.Minimize(0)
     else:
@@ -521,7 +522,7 @@ def row_duals(compiled: CompiledProblem) -> dict[str, float | None]:
     return duals
 
 
-def slack_total(compiled: CompiledProblem, names: Iterable[str]) -> cp.Expression | float:
+def slack_total(compiled: CompiledProblem, names: Iterable[str]) -> cp.Expression:
     """Return the total slack of the elastic rows of the named constraints.
 
     The total is the sum of every slack variable of every part of the named
@@ -539,16 +540,16 @@ def slack_total(compiled: CompiledProblem, names: Iterable[str]) -> cp.Expressio
 
     Returns
     -------
-    cvxpy.Expression or float
-        The affine sum of the slack variables, or 0.0 when the named
-        constraints carry none.
+    cvxpy.Expression
+        The affine sum of the slack variables, or ``Constant(0.0)`` when the
+        named constraints carry none.
 
     Raises
     ------
     KeyError
         If a name is not a constraint of the compiled problem.
     """
-    total: cp.Expression | float = 0.0
+    total: cp.Expression = cp.Constant(0.0)
     for name in names:
         for part in compiled.parts[name]:
             if part.slack is not None:
@@ -588,7 +589,16 @@ def run(cvx: cp.Problem, settings: SolverSettings) -> tuple[str, float, str]:
     """
     started = time.perf_counter()
     try:
-        cvx.solve(solver=settings.solver, verbose=settings.verbose, **settings.solver_options)
+        if cvx.is_mixed_integer():
+            from .models import MipSettings
+            mip = settings.mip if settings.mip is not None else MipSettings()
+            scip_params = dict(mip.options)
+            scip_params["limits/gap"] = mip.gap
+            if mip.time_limit is not None:
+                scip_params["limits/time"] = mip.time_limit
+            cvx.solve(solver=mip.solver, verbose=settings.verbose, scip_params=scip_params)
+        else:
+            cvx.solve(solver=settings.solver, verbose=settings.verbose, **settings.solver_options)
     except cp.error.SolverError as error:
         return "solver_error", time.perf_counter() - started, str(error)
     except (TypeError, ValueError) as error:

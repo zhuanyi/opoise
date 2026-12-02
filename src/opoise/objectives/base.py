@@ -17,11 +17,14 @@ if TYPE_CHECKING:
     import cvxpy as cp
 
     from ..context import CompileContext
+    from ..registry import _FrozenModelMeta
+else:
+    _FrozenModelMeta = type(BaseModel)
 
 _CONFIG = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
 
 
-class ObjectiveBase(BaseModel):
+class ObjectiveBase(BaseModel, metaclass=_FrozenModelMeta):
     """Common base of every objective term: a category and build().
 
     Notes
@@ -29,9 +32,18 @@ class ObjectiveBase(BaseModel):
     Every subclass sets category to a registered Category, declares its type
     tag in the class body and overrides build(). The compiler minimises the sum
     of the built expressions, so every term must build a convex expression.
+
+    The class is meant to be subclassed and never constructed directly. A type
+    checker sees the type tag as a required keyword on the bare base, which
+    pydantic rejects at run time (extra="forbid"), so the two disagree only
+    for direct construction.
     """
 
     model_config = _CONFIG
+
+    if TYPE_CHECKING:
+        type: str
+        """The type tag; every subclass declares it as a Literal field."""
 
     category: ClassVar[Category]
     """The category the class registers under; set in every subclass."""
