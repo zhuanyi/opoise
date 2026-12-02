@@ -104,7 +104,7 @@ class TransactionCostModel(BaseModel):
 
     default: AssetCost | None = Field(default=None, exclude_if=lambda value: value is None)
     per_asset: dict[str, AssetCost] = {}
-    impact_power: Literal[1.5, 2.0] = 1.5
+    impact_power: Literal[1.5, 2.0] = 1.5  # pyright: ignore[reportInvalidTypeForm]  # float Literal is valid for pydantic but not in typing
 
 
 def spread_commission(

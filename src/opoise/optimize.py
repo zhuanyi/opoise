@@ -12,6 +12,7 @@ otherwise rebind the package attribute solve to this module and break callers.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from typing import cast
 
 import cvxpy as cp
 import numpy as np
@@ -308,8 +309,8 @@ def solve(problem: Problem) -> Result:
         )
     raw, seconds, error = run(compiled.cvx, settings)
     prioritised = any(constraint.priority is not None for constraint in problem.constraints)
-    if prioritised:
-        from .hierarchy import _as_stated, solve_hierarchy
+    from .hierarchy import _as_stated, solve_hierarchy
+
     if raw == "solver_error":
         result = Result(status="error", solver=settings.solver, solve_seconds=seconds, message=error)
         return _as_stated(problem, result) if prioritised else result
@@ -320,7 +321,7 @@ def solve(problem: Problem) -> Result:
             compiled,
             status,
             seconds,
-            float(compiled.cvx.value),
+            float(cast(float, compiled.cvx.value)),
             "solver reported reduced accuracy" if status == "optimal_inaccurate" else "",
         )
         return _as_stated(problem, result) if prioritised else result

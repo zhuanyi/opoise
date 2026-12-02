@@ -9,9 +9,11 @@ number of factors.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from typing import cast
 
 import numpy as np
 
+from .costs import AssetCost
 from .models import UNASSIGNED, Problem
 from .result import AlphaReport, CostReport, RiskReport
 
@@ -113,7 +115,7 @@ def alpha_report(problem: Problem, weights: Mapping[str, float]) -> AlphaReport 
         if problem.benchmark is None:
             active_uncertainty = None
         else:
-            active_uncertainty = float(np.linalg.norm(sd * (w - b)))
+            active_uncertainty = float(np.linalg.norm(sd * (w - _benchmark_vector(problem))))
     return AlphaReport(
         expected_return=expected_return,
         active_expected_return=active_expected_return,
@@ -183,8 +185,9 @@ def cost_report(problem: Problem, weights: Mapping[str, float]) -> CostReport | 
     convexified: list[str] = []
     p = problem.transaction_costs.impact_power
     for i, asset_id in enumerate(ids):
-        asset_cost = problem.transaction_costs.per_asset.get(
-            asset_id, problem.transaction_costs.default
+        asset_cost = cast(
+            AssetCost,
+            problem.transaction_costs.per_asset.get(asset_id, problem.transaction_costs.default),
         )
         trade = trades[i]
         lin = 0.0

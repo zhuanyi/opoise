@@ -174,6 +174,10 @@ def _objective_term(index: int, term: ObjectiveBase, context: CompileContext) ->
     return expression
 
 
+RowKind = Literal["equality", "lower", "upper"]
+"""Kind of one emitted constraint part."""
+
+
 @dataclass
 class RowPart:
     """One cvxpy constraint emitted from a row, and the labels it covers.
@@ -193,7 +197,7 @@ class RowPart:
         Elastic slack variable of a soft part, or None for a hard part.
     """
 
-    kind: Literal["equality", "lower", "upper"]
+    kind: RowKind
     positions: np.ndarray
     constraint: cp.Constraint
     slack: cp.Variable | None = None
@@ -264,7 +268,7 @@ def emit_parts(row: Row) -> list[RowPart]:
     if row.convex and bool(has_lower.any()):
         raise OpoiseError(f"constraint '{row.constraint}': convex row with a lower bound")
     equality = has_lower & has_upper & (lower == upper)
-    kinds = (
+    kinds: tuple[tuple[np.ndarray, RowKind], ...] = (
         (equality, "equality"),
         (has_lower & ~equality, "lower"),
         (has_upper & ~equality, "upper"),
@@ -599,7 +603,7 @@ def run(cvx: cp.Problem, settings: SolverSettings) -> tuple[str, float, str]:
             cvx.solve(solver=mip.solver, verbose=settings.verbose, scip_params=scip_params)
         else:
             cvx.solve(solver=settings.solver, verbose=settings.verbose, **settings.solver_options)
-    except cp.error.SolverError as error:
+    except cp.SolverError as error:
         return "solver_error", time.perf_counter() - started, str(error)
     except (TypeError, ValueError) as error:
         if not settings.solver_options:

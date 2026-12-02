@@ -23,7 +23,7 @@ set, so importing opoise still does not import cvxpy.
 """
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, ClassVar, Literal
+from typing import TYPE_CHECKING, ClassVar, Literal, cast
 
 import cvxpy as cp
 import numpy as np
@@ -151,7 +151,7 @@ def _measure(
     )
     objective_after = (
         sum(
-            float(_objective_term(index, term, compiled.context).value)
+            float(cast(float, _objective_term(index, term, compiled.context).value))
             for index, term in enumerate(problem.objective)
         )
         + diagnostics.penalty
@@ -443,7 +443,7 @@ def apply_post_trade(
         fixed_mask = fixed_mask | small
 
     if kept is None:
-        _attempt, inner = failure
+        _attempt, inner = cast(tuple[int, Result], failure)
         fixed, dropped = _selected(ids, fixed_mask, original_trades)
         return result.model_copy(
             update={

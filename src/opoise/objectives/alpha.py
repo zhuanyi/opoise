@@ -8,7 +8,7 @@ term is convex: ``AlphaTerm`` is affine (LP), ``EpoTerm`` is a convex quadratic
 """
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, ClassVar, Literal
+from typing import TYPE_CHECKING, ClassVar, Literal, cast
 
 import numpy as np
 from pydantic import Field
@@ -44,7 +44,7 @@ def _anchor(ctx: CompileContext, anchor: str) -> np.ndarray:
         Anchor weights in universe order, zeros for "none".
     """
     if anchor == "benchmark":
-        return ctx.b
+        return cast(np.ndarray, ctx.b)
     if anchor == "initial":
         return ctx.w0
     return np.zeros(ctx.n)
@@ -182,7 +182,7 @@ class EpoTerm(ObjectiveBase):
         import cvxpy as cp
 
         lam, theta, w = self.aversion, self.shrinkage, ctx.w
-        alpha = self.scale * ctx.alpha
+        alpha = self.scale * cast(np.ndarray, ctx.alpha)
         if self.anchor == "none":
             # lam * w' Sigma_theta w - alpha' w, Sigma_theta = (1-theta) B F B' + diag(d + theta f)
             factor_var = np.sum(ctx.LtBt**2, axis=0)

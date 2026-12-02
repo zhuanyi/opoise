@@ -7,6 +7,8 @@ protocol, a synthetic data generator, risk analytics and a solve entry point.
 Importing the package does not import cvxpy: solve, compile_problem and
 CompiledProblem are loaded on first use.
 """
+from typing import TYPE_CHECKING
+
 from .alpha import AlphaSignal
 from .constraints import (
     AssetBounds,
@@ -98,6 +100,10 @@ from .workspace import (
     load_workspace,
     save_workspace,
 )
+
+if TYPE_CHECKING:
+    from .compiler import CompiledProblem, compile_problem
+    from .optimize import solve
 
 __version__ = "0.9.1"
 

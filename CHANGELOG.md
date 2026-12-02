@@ -6,6 +6,11 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- Type annotations in the package now pass pyright with no errors; CI checks
+  this on every push. Nothing changes at run time.
+
 ## [0.9.1] - 2026-12-01
 
 ### Fixed

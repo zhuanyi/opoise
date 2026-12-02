@@ -8,7 +8,7 @@ quoted in the Raises sections.
 """
 from __future__ import annotations
 
-from typing import Literal
+from typing import Literal, cast
 
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -18,14 +18,19 @@ from .constraints import (
     CONSTRAINTS,
     AssetBounds,
     BetaBounds,
+    Cardinality,
     Constraint,
     ConstraintBase,
     FactorExposureBounds,
     GroupBounds,
+    GroupCardinality,
     GroupRiskCap,
     GroupRiskShareCap,
     LinearBounds,
+    MinHolding,
+    MinTradeSize,
     RiskCap,
+    RoundLots,
     TradeBounds,
 )
 from .costs import TransactionCostModel
@@ -671,25 +676,26 @@ class Problem(BaseModel):
                         raise ValueError(f"constraint '{constraint.name}': unknown asset '{asset_id}'")
             # V1: unknown asset ids in discrete constraints
             if hasattr(constraint, "exclude"):
-                for asset_id in constraint.exclude:
+                for asset_id in cast(Cardinality, constraint).exclude:
                     if asset_id not in id_set:
                         raise ValueError(f"constraint '{constraint.name}': unknown asset '{asset_id}'")
             if hasattr(constraint, "per_asset") and getattr(constraint, "requires_integer", False):
-                for asset_id in constraint.per_asset:
+                for asset_id in cast(MinHolding, constraint).per_asset:
                     if asset_id not in id_set:
                         raise ValueError(f"constraint '{constraint.name}': unknown asset '{asset_id}'")
             # V2: GroupCardinality joins the existing group checks
             if getattr(constraint, "type", None) == "group_cardinality":
+                group_card = cast(GroupCardinality, constraint)
                 labels = {
-                    asset.attributes[constraint.attribute]
+                    asset.attributes[group_card.attribute]
                     for asset in self.universe.assets
-                    if constraint.attribute in asset.attributes
+                    if group_card.attribute in asset.attributes
                 }
                 if not labels:
                     raise ValueError(
-                        f"constraint '{constraint.name}': attribute '{constraint.attribute}' is not set on any asset"
+                        f"constraint '{constraint.name}': attribute '{group_card.attribute}' is not set on any asset"
                     )
-                for label in constraint.bounds:
+                for label in group_card.bounds:
                     if label not in labels:
                         raise ValueError(f"constraint '{constraint.name}': unknown group '{label}'")
             # V4: share-of-risk caps cannot be combined with discrete constraints
@@ -715,9 +721,10 @@ class Problem(BaseModel):
         for constraint in self.constraints:
             if getattr(constraint, "type", None) != "round_lots":
                 continue
+            round_lots = cast(RoundLots, constraint)
             default_lot = getattr(constraint, "lot", None)
             for asset_id in ids:
-                lot_val = constraint.per_asset.get(asset_id, default_lot)
+                lot_val = round_lots.per_asset.get(asset_id, default_lot)
                 if lot_val is not None and lot_val > 0:
                     if asset_id in _lot_cover:
                         raise ValueError(
@@ -739,25 +746,28 @@ class Problem(BaseModel):
                 # Determine covered assets for this constraint
                 if ctype == "min_holding" or ctype == "min_trade_size":
                     # Covered: assets with size > 0 (not exempt)
+                    sized = cast(MinHolding | MinTradeSize, constraint)
                     covered_ids = [
                         aid for aid in ids
-                        if constraint.per_asset.get(aid, constraint.size) > 0
+                        if sized.per_asset.get(aid, sized.size) > 0
                     ]
                 elif ctype == "round_lots":
                     # Covered: lotted assets (lot default or per_asset override)
                     default_lot = getattr(constraint, "lot", None)
+                    lotted = cast(RoundLots, constraint)
                     covered_ids = [
                         aid for aid in ids
-                        if constraint.per_asset.get(aid, default_lot) is not None
+                        if lotted.per_asset.get(aid, default_lot) is not None
                     ]
                 elif ctype == "trade_count":
                     # Covered: all assets (counts all trades)
                     covered_ids = list(ids)
                 elif ctype == "group_cardinality":
                     # Covered: assets carrying the attribute
+                    grouped = cast(GroupCardinality, constraint)
                     covered_ids = [
                         aid for aid, asset in zip(ids, self.universe.assets)
-                        if constraint.attribute in asset.attributes
+                        if grouped.attribute in asset.attributes
                     ]
                 else:
                     # Cardinality: covered = all minus exclude
@@ -789,12 +799,14 @@ class Problem(BaseModel):
         covered: set[str] = set()
         for c in self.constraints:
             if getattr(c, "type", None) == "min_holding":
+                min_holding = cast(MinHolding, c)
                 for aid in ids:
-                    if c.per_asset.get(aid, c.size) > 0:
+                    if min_holding.per_asset.get(aid, min_holding.size) > 0:
                         covered.add(aid)
         for constraint in self.constraints:
             ctype = getattr(constraint, "type", None)
-            if ctype == "cardinality" and constraint.lower is not None and constraint.lower > 0:
+            cardinality = cast(Cardinality, constraint)
+            if ctype == "cardinality" and cardinality.lower is not None and cardinality.lower > 0:
                 exclude_set = set(getattr(constraint, "exclude", []))
                 counted = [aid for aid in ids if aid not in exclude_set]
                 uncovered = [aid for aid in counted if aid not in covered]
@@ -804,11 +816,12 @@ class Problem(BaseModel):
                         f"constraint covering every counted asset (a name at weight 0 would count as held)"
                     )
             elif ctype == "group_cardinality":
-                for label, cb in constraint.bounds.items():
+                group_card = cast(GroupCardinality, constraint)
+                for label, cb in group_card.bounds.items():
                     if cb.lower is not None and cb.lower > 0:
                         counted = [
                             aid for aid, asset in zip(ids, self.universe.assets)
-                            if asset.attributes.get(constraint.attribute) == label
+                            if asset.attributes.get(group_card.attribute) == label
                         ]
                         uncovered = [aid for aid in counted if aid not in covered]
                         if uncovered:

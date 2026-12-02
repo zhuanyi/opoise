@@ -8,15 +8,24 @@ continuous solver, which returns accurate weights and conditional duals.
 from __future__ import annotations
 
 import time
+from typing import Literal, cast
 
 import cvxpy as cp
 import numpy as np
 
 from .compiler import compile_problem, run
+from .constraints import (
+    Cardinality,
+    GroupCardinality,
+    MinHolding,
+    MinTradeSize,
+    RoundLots,
+    TradeCount,
+)
 from .constraints.holding import AssetBounds, Bounds
 from .errors import SolverCapabilityError, SolverNotAvailableError
 from .models import MipSettings, Problem
-from .result import ConstraintRowReport, MipReport, Result
+from .result import ConstraintRowReport, Diagnostics, MipReport, Result
 from .soft import penalty_value
 
 PATTERN_TOL = 1e-6
@@ -58,7 +67,7 @@ def _outcome(cvx: cp.Problem) -> dict:
             "solver_objective": None,
             "nodes": None,
         }
-    extra = cvx.solver_stats.extra_stats
+    extra = cast(dict, cvx.solver_stats.extra_stats)
     model = extra.get("model")
     raw_status = extra.get("scip_status", cvx.status)
     result = {
@@ -115,6 +124,7 @@ def _minimum_holdings(problem: Problem) -> dict[str, float] | None:
     ids = problem.universe.ids()
     for c in problem.constraints:
         if getattr(c, "type", None) == "min_holding":
+            c = cast(MinHolding, c)
             for asset_id in ids:
                 size = c.per_asset.get(asset_id, c.size)
                 if size > 0:
@@ -134,6 +144,7 @@ def _minimum_trades(problem: Problem) -> dict[str, float] | None:
     ids = problem.universe.ids()
     for c in problem.constraints:
         if getattr(c, "type", None) == "min_trade_size":
+            c = cast(MinTradeSize, c)
             for asset_id in ids:
                 size = c.per_asset.get(asset_id, c.size)
                 if size > 0:
@@ -152,6 +163,7 @@ def _lot_sizes(problem: Problem) -> dict[str, float] | None:
     ids = problem.universe.ids()
     for c in problem.constraints:
         if getattr(c, "type", None) == "round_lots":
+            c = cast(RoundLots, c)
             default_lot = getattr(c, "lot", None)
             for asset_id in ids:
                 lot_val = c.per_asset.get(asset_id, default_lot)
@@ -179,6 +191,7 @@ def _discrete_reports(
             continue
         ctype = getattr(constraint, "type", None)
         if ctype == "trade_count":
+            constraint = cast(TradeCount, constraint)
             w0_vec = np.fromiter(
                 (problem.initial_holdings.get(aid, 0.0) for aid in ids),
                 dtype=float, count=len(ids),
@@ -208,6 +221,7 @@ def _discrete_reports(
                 priority=constraint.priority,
             ))
         elif ctype == "cardinality":
+            constraint = cast(Cardinality, constraint)
             exclude_set = set(constraint.exclude)
             counted = [i for i, aid in enumerate(ids) if aid not in exclude_set]
             value = sum(1 for i in counted if abs(weights_vec[i]) > PATTERN_TOL)
@@ -243,6 +257,7 @@ def _discrete_reports(
                 priority=constraint.priority,
             ))
         elif ctype == "group_cardinality":
+            constraint = cast(GroupCardinality, constraint)
             for label, cb in constraint.bounds.items():
                 group_indices = [
                     i for i, asset in enumerate(problem.universe.assets)
@@ -352,14 +367,16 @@ def _check_heuristic_capability(problem: Problem) -> None:
         if not getattr(c, "requires_integer", False):
             continue
         ctype = getattr(c, "type", None)
+        cardinality = cast(Cardinality, c)
+        group_cardinality = cast(GroupCardinality, c)
         # Lower name counts
-        if ctype == "cardinality" and c.lower is not None and c.lower > 0:
+        if ctype == "cardinality" and cardinality.lower is not None and cardinality.lower > 0:
             raise SolverCapabilityError(
                 f"the heuristic method cannot handle constraint '{c.name}' "
                 f"(a lower name count); use method='exact'"
             )
         if ctype == "group_cardinality":
-            for cb in c.bounds.values():
+            for cb in group_cardinality.bounds.values():
                 if cb.lower is not None and cb.lower > 0:
                     raise SolverCapabilityError(
                         f"the heuristic method cannot handle constraint '{c.name}' "
@@ -401,19 +418,22 @@ def _heuristic(problem: Problem) -> Result:
     # (name, upper, kind, extra) where kind is "card", "group", or "trade".
     # For "card", extra is the exclude set (frozenset); for "group", a string
     # "attribute:label"; for "trade", None.
-    upper_counts: list[tuple[str, int, str, object]] = []
+    upper_counts: list[tuple[str, int, str, frozenset[str] | str | None]] = []
     for c in problem.constraints:
         if not getattr(c, "requires_integer", False):
             continue
         ctype = getattr(c, "type", None)
-        if ctype == "cardinality" and c.upper is not None:
-            upper_counts.append((c.name, c.upper, "card", frozenset(c.exclude)))
+        cardinality = cast(Cardinality, c)
+        group_cardinality = cast(GroupCardinality, c)
+        trade_count = cast(TradeCount, c)
+        if ctype == "cardinality" and cardinality.upper is not None:
+            upper_counts.append((c.name, cardinality.upper, "card", frozenset(cardinality.exclude)))
         elif ctype == "group_cardinality":
-            for label, cb in c.bounds.items():
+            for label, cb in group_cardinality.bounds.items():
                 if cb.upper is not None:
-                    upper_counts.append((c.name, cb.upper, "group", f"{c.attribute}:{label}"))
+                    upper_counts.append((c.name, cb.upper, "group", f"{group_cardinality.attribute}:{label}"))
         elif ctype == "trade_count":
-            upper_counts.append((c.name, c.upper, "trade", None))
+            upper_counts.append((c.name, trade_count.upper, "trade", None))
 
     # Pass 0: solve without discrete constraints
     kept = [c for c in problem.constraints if not getattr(c, "requires_integer", False)]
@@ -486,7 +506,7 @@ def _heuristic(problem: Problem) -> Result:
         for _name, upper, kind, extra in upper_counts:
             if kind == "group":
                 # Group cardinality: extra is "attribute:label"
-                attr_name, label = extra.split(":", 1)
+                attr_name, label = cast(str, extra).split(":", 1)
                 group_indices = [
                     i for i, asset in enumerate(problem.universe.assets)
                     if asset.attributes.get(attr_name) == label
@@ -658,6 +678,7 @@ def _heuristic(problem: Problem) -> Result:
             if not getattr(c, "requires_integer", False):
                 continue
             if getattr(c, "type", None) == "min_trade_size":
+                c = cast(MinTradeSize, c)
                 for i in range(n):
                     aid = ids[i]
                     s_i = c.per_asset.get(aid, c.size)
@@ -697,7 +718,7 @@ def _assemble_heuristic_result(
     best_bound: float | None,
     continuous_seconds: float,
     iterations: int,
-    stop: str,
+    stop: Literal["converged", "max_iter"],
     status: str,
     message: str | None,
     discrete_reports: list[ConstraintRowReport],
@@ -705,11 +726,11 @@ def _assemble_heuristic_result(
     """Build the final Result for the heuristic (shared by converged/max_iter)."""
     settings = problem.settings
     held, traded = _pattern(problem, w_current)
-    all_reports = list(pass_result.diagnostics.constraints) + discrete_reports
+    all_reports = list(cast(Diagnostics, pass_result.diagnostics).constraints) + discrete_reports
     binding_list = [r.row for r in all_reports if r.binding]
     relaxed_list = [r.row for r in all_reports if r.mode != "hard" and r.violated]
     total_penalty = sum(r.penalty for r in all_reports)
-    new_diag = pass_result.diagnostics.model_copy(update={
+    new_diag = cast(Diagnostics, pass_result.diagnostics).model_copy(update={
         "constraints": all_reports, "binding": binding_list,
         "relaxed": relaxed_list, "penalty": total_penalty,
     })
@@ -821,7 +842,7 @@ def solve_mip(problem: Problem) -> Result:
                     if polished_result.status in ("optimal", "optimal_inaccurate"):
                         # Merge hierarchy report into polished result
                         final_ids = problem.universe.ids()
-                        final_weights_vec = np.array([polished_result.weights[i] for i in final_ids])
+                        final_weights_vec = np.array([cast(dict[str, float], polished_result.weights)[i] for i in final_ids])
                         held_final, traded_final = _pattern(problem, final_weights_vec)
                         mip_report = MipReport(
                             method="exact", solver=mip.solver, stop=stop if stop != "other" else "optimal",
@@ -831,11 +852,11 @@ def solve_mip(problem: Problem) -> Result:
                         )
                         # Build discrete constraint reports and append to diagnostics
                         discrete_reports = _discrete_reports(problem, final_ids, final_weights_vec, settings)
-                        all_reports = list(polished_result.diagnostics.constraints) + discrete_reports
+                        all_reports = list(cast(Diagnostics, polished_result.diagnostics).constraints) + discrete_reports
                         binding_list = [r.row for r in all_reports if r.binding]
                         relaxed_list = [r.row for r in all_reports if r.mode != "hard" and r.violated]
                         total_penalty = sum(r.penalty for r in all_reports)
-                        new_diag = polished_result.diagnostics.model_copy(update={
+                        new_diag = cast(Diagnostics, polished_result.diagnostics).model_copy(update={
                             "constraints": all_reports, "binding": binding_list,
                             "relaxed": relaxed_list, "penalty": total_penalty,
                         })
@@ -959,21 +980,21 @@ def solve_mip(problem: Problem) -> Result:
             if polished_result.status in ("optimal", "optimal_inaccurate"):
                 polished = True
                 final_result = polished_result
-                final_weights_vec = np.array([final_result.weights[i] for i in ids])
+                final_weights_vec = np.array([cast(dict[str, float], final_result.weights)[i] for i in ids])
                 held, traded = _pattern(problem, final_weights_vec)
 
     if final_result is None:
         # Build unpolished result
-        obj_val = float(compiled.cvx.value) if compiled.cvx.value is not None else 0.0
+        obj_val = float(cast(float, compiled.cvx.value)) if compiled.cvx.value is not None else 0.0
         final_result = _optimal_result(
             problem, compiled, status, mip_seconds, obj_val, "",
         )
         if not mip.polish:
             # No polish requested: every dual is None
             new_constraints = []
-            for rr in final_result.diagnostics.constraints:
+            for rr in cast(Diagnostics, final_result.diagnostics).constraints:
                 new_constraints.append(rr.model_copy(update={"dual": None}))
-            new_diag = final_result.diagnostics.model_copy(update={"constraints": new_constraints})
+            new_diag = cast(Diagnostics, final_result.diagnostics).model_copy(update={"constraints": new_constraints})
             # Row check: any hard row violated?
             violated_labels = [rr.row for rr in new_constraints
                                if rr.violated and rr.mode == "hard"]
@@ -1045,17 +1066,17 @@ def solve_mip(problem: Problem) -> Result:
     # Only append for polished path: unpolished path already has them from compiled.rows
 
     final_ids = problem.universe.ids()
-    final_weights_vec = np.array([final_result.weights[i] for i in final_ids])
+    final_weights_vec = np.array([cast(dict[str, float], final_result.weights)[i] for i in final_ids])
 
     discrete_reports = []
     if not polished:
         # Unpolished path: discrete reports already in final_result.diagnostics.constraints
         # from _optimal_result(compiled.rows). Don't duplicate.
-        all_reports = list(final_result.diagnostics.constraints)
+        all_reports = list(cast(Diagnostics, final_result.diagnostics).constraints)
         binding_list = [r.row for r in all_reports if r.binding]
         relaxed_list = [r.row for r in all_reports if r.mode != "hard" and r.violated]
         total_penalty = sum(r.penalty for r in all_reports)
-        new_diag = final_result.diagnostics.model_copy(update={
+        new_diag = cast(Diagnostics, final_result.diagnostics).model_copy(update={
             "constraints": all_reports,
             "binding": binding_list,
             "relaxed": relaxed_list,
@@ -1075,11 +1096,11 @@ def solve_mip(problem: Problem) -> Result:
         discrete_reports = _discrete_reports(problem, final_ids, final_weights_vec, settings)
 
         # Append to diagnostics
-        all_reports = list(final_result.diagnostics.constraints) + discrete_reports
+        all_reports = list(cast(Diagnostics, final_result.diagnostics).constraints) + discrete_reports
         binding_list = [r.row for r in all_reports if r.binding]
         relaxed_list = [r.row for r in all_reports if r.mode != "hard" and r.violated]
         total_penalty = sum(r.penalty for r in all_reports)
-        new_diag = final_result.diagnostics.model_copy(update={
+        new_diag = cast(Diagnostics, final_result.diagnostics).model_copy(update={
             "constraints": all_reports,
             "binding": binding_list,
             "relaxed": relaxed_list,

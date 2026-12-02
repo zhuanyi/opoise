@@ -14,6 +14,8 @@ importing opoise still does not import cvxpy.
 """
 from __future__ import annotations
 
+from typing import cast
+
 import numpy as np
 
 from .compiler import CompiledProblem, compile_problem, row_duals, run
@@ -100,7 +102,8 @@ def solve_sca(problem: Problem) -> Result:
     if start.status not in ("optimal", "optimal_inaccurate"):
         return start.model_copy(update={"message": "without the share caps: " + start.message})
     ids = problem.universe.ids()
-    previous = np.array([start.weights[asset_id] for asset_id in ids], dtype=float)
+    start_weights = cast(dict[str, float], start.weights)
+    previous = np.array([start_weights[asset_id] for asset_id in ids], dtype=float)
     elapsed = start.solve_seconds
     compiled: CompiledProblem | None = None
     raw = ""
@@ -132,6 +135,7 @@ def solve_sca(problem: Problem) -> Result:
         if change <= settings.sca_tol:
             converged = True
             break
+    compiled = cast(CompiledProblem, compiled)
     weights = {asset_id: float(previous[position]) for position, asset_id in enumerate(ids)}
     trades = {
         asset_id: float(previous[position] - compiled.context.w0[position])
@@ -164,7 +168,7 @@ def solve_sca(problem: Problem) -> Result:
         status=status,
         solver=settings.solver,
         solve_seconds=elapsed,
-        objective_value=float(compiled.cvx.value),
+        objective_value=float(cast(float, compiled.cvx.value)),
         weights=weights,
         trades=trades,
         diagnostics=diagnostics,

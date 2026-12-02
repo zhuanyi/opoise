@@ -8,7 +8,7 @@ re-solved by the continuous solver.
 from __future__ import annotations
 
 import math
-from typing import TYPE_CHECKING, ClassVar, Literal
+from typing import TYPE_CHECKING, ClassVar, Literal, cast
 
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -494,8 +494,8 @@ class RoundLots(ConstraintBase):
             if lot_i is None or lot_i <= 0:
                 continue  # not lotted
 
-            lo_i = float(ctx.lo[i])
-            hi_i = float(ctx.hi[i])
+            lo_i = float(cast(np.ndarray, ctx.lo)[i])
+            hi_i = float(cast(np.ndarray, ctx.hi)[i])
             w0_i = float(ctx.w0[i])
 
             # k bounds: ceil((lo - w0) / lot) <= k <= floor((hi - w0) / lot).
@@ -523,8 +523,9 @@ class RoundLots(ConstraintBase):
                 # must be 0.  A looser M (e.g. hi - lo) weakens the LP
                 # relaxation and slows SCIP by ~30x on D8.
                 M_i = lot_i
-                ctx.structural.append(t[i] - lot_i * k_i <= M_i * (1 - h[i]))
-                ctx.structural.append(-(t[i] - lot_i * k_i) <= M_i * (1 - h[i]))
+                h_i = cast(cp.Expression, h)[i]
+                ctx.structural.append(t[i] - lot_i * k_i <= M_i * (1 - h_i))
+                ctx.structural.append(-(t[i] - lot_i * k_i) <= M_i * (1 - h_i))
             else:
                 # Strict: t = lot * k
                 ctx.structural.append(t[i] == lot_i * k_i)

@@ -1,7 +1,7 @@
 """The EXPOSURE category: factor and benchmark exposures of the portfolio."""
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, cast
 
 import numpy as np
 from pydantic import Field, model_validator
@@ -127,11 +127,11 @@ class FactorExposureBounds(ConstraintBase):
         labels = list(self.bounds)
         columns = [column_of[label] for label in labels]
         lower = np.array(
-            [-np.inf if self.bounds[label].lower is None else float(self.bounds[label].lower) for label in labels],
+            [-np.inf if self.bounds[label].lower is None else float(cast(float, self.bounds[label].lower)) for label in labels],
             dtype=float,
         )
         upper = np.array(
-            [np.inf if self.bounds[label].upper is None else float(self.bounds[label].upper) for label in labels],
+            [np.inf if self.bounds[label].upper is None else float(cast(float, self.bounds[label].upper)) for label in labels],
             dtype=float,
         )
         return Row(

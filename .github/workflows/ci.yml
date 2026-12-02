@@ -23,7 +23,7 @@ jobs:
       - name: Tests
         run: uv run pytest -q
       - name: Type checks
-        run: uv run --with pyright==1.1.414 pyright tests/typing_checks
+        run: uv run --with pyright==1.1.414 pyright tests/typing_checks src
       - name: Lint
         run: uv run ruff check src
       - name: Docs

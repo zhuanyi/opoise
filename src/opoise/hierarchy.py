@@ -12,12 +12,20 @@ constraint, so importing opoise still does not import cvxpy.
 """
 from __future__ import annotations
 
+from typing import cast
+
 import cvxpy as cp
 
 from .compiler import CompiledProblem, compile_problem, run, slack_total
 from .infeasibility import find_conflict
 from .models import Problem
-from .result import ConstraintRowReport, HierarchyReport, LevelReport, Result
+from .result import (
+    ConstraintRowReport,
+    Diagnostics,
+    HierarchyReport,
+    LevelReport,
+    Result,
+)
 
 
 def _levels(problem: Problem) -> dict[int, list[str]]:
@@ -165,7 +173,7 @@ def solve_hierarchy(problem: Problem, first_seconds: float) -> Result:
             suffix = " after fixing the levels above it; try a larger hierarchy_tol" if index else ""
             return error(f"priority level {priority}: subproblem status {raw}{suffix}")
         reduced = reduced or status == "optimal_inaccurate"
-        minimum = max(float(level.value), 0.0)
+        minimum = max(float(cast(float, level.value)), 0.0)
         cap = minimum + tolerance * max(1.0, minimum)
         found[priority] = (minimum, cap)
         caps.append(total <= cap)
@@ -185,10 +193,10 @@ def solve_hierarchy(problem: Problem, first_seconds: float) -> Result:
         compiled,
         "optimal_inaccurate" if reduced else "optimal",
         seconds,
-        float(final.value),
+        float(cast(float, final.value)),
         "",
     )
-    violations = _violations(levels, result.diagnostics.constraints)
+    violations = _violations(levels, cast(Diagnostics, result.diagnostics).constraints)
     text = "infeasible as stated; relaxed priority constraints level by level: " + ", ".join(
         f"level {priority} violation {violations[priority]:.3g}" for priority in levels
     )

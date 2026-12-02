@@ -11,9 +11,12 @@ call a solver import cvxpy, so 'import opoise' leaves it unloaded.
 """
 from __future__ import annotations
 
+from typing import cast
+
 import cvxpy as cp
 import numpy as np
 
+from .costs import AssetCost
 from .diagnostics import beta_vector
 from .models import Problem
 from .rows import Row
@@ -140,7 +143,7 @@ class CompileContext:
     integer: bool
     lo: np.ndarray | None
     hi: np.ndarray | None
-    structural: list
+    structural: list[cp.Constraint]
     _transaction_cost_cache: cp.Expression | None
     _held_cache: tuple | None
     _traded_cache: tuple | None
@@ -219,7 +222,7 @@ class CompileContext:
             cost_curves: dict[int, list[tuple[float, float]]] = {}
             convexified: list[str] = []
             for i, asset_id in enumerate(self.ids):
-                asset_cost = costs.per_asset.get(asset_id, costs.default)
+                asset_cost = cast(AssetCost, costs.per_asset.get(asset_id, costs.default))
                 buy_arr[i] = asset_cost.buy
                 sell_arr[i] = asset_cost.sell
                 impact_arr[i] = asset_cost.impact
@@ -244,7 +247,7 @@ class CompileContext:
         else:
             self.lo = None
             self.hi = None
-        self.structural: list[cp.Constraint] = []
+        self.structural = []
         self._held_cache = None
         self._traded_cache = None
 
@@ -271,8 +274,8 @@ class CompileContext:
             return self._held_cache[0]
         import cvxpy as cp
         n = self.n
-        lo = self.lo
-        hi = self.hi
+        lo = cast(np.ndarray, self.lo)
+        hi = cast(np.ndarray, self.hi)
         z_plus = cp.Variable(n, boolean=True, name="z_plus")
         z_minus = cp.Variable(n, boolean=True, name="z_minus")
         # Check if all assets are long-only (lo >= 0)
@@ -408,8 +411,8 @@ class CompileContext:
             return self._traded_cache[0]
         import cvxpy as cp
         n = self.n
-        lo = self.lo
-        hi = self.hi
+        lo = cast(np.ndarray, self.lo)
+        hi = cast(np.ndarray, self.hi)
         w0 = self.w0
         # Trade bounds
         lo_t = lo - w0  # lower bound on trade
@@ -677,15 +680,17 @@ class CompileContext:
         """
         if self._transaction_cost_cache is not None:
             return self._transaction_cost_cache
+        expr: cp.Expression
         if self.cost_buy is None:
             expr = cp.Constant(0.0)
         else:
             t = self.w - self.w0
             parts = []
+            cost_sell = cast(np.ndarray, self.cost_sell)
             if self.cost_buy.any():
                 parts.append(self.cost_buy @ cp.pos(t))
-            if self.cost_sell.any():
-                parts.append(self.cost_sell @ cp.neg(t))
+            if cost_sell.any():
+                parts.append(cost_sell @ cp.neg(t))
             if self.cost_impact is not None and self.cost_impact.any():
                 sel = np.flatnonzero(self.cost_impact)
                 k = self.cost_impact[sel]
@@ -720,6 +725,6 @@ class CompileContext:
             if not parts:
                 expr = cp.Constant(0.0)
             else:
-                expr = cp.sum(cp.hstack(parts))
+                expr = cast(cp.Expression, cp.sum(cp.hstack(parts)))
         self._transaction_cost_cache = expr
         return expr
