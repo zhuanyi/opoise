@@ -5,6 +5,9 @@ model directly, so a portfolio can be analysed whether or not it came from a
 solve. Every computation stays in factor form (never forming the n by n
 covariance matrix), so cost is linear in the number of assets for a fixed
 number of factors.
+
+The risk algebra itself (factor form, Euler decomposition) lives in opoise.risk;
+risk_report and beta_vector call it.
 """
 from __future__ import annotations
 
@@ -16,18 +19,9 @@ import numpy as np
 from .costs import AssetCost
 from .models import UNASSIGNED, Problem
 from .result import AlphaReport, CostReport, RiskReport
+from .risk import FactorRisk
 
 __all__ = ["UNASSIGNED", "alpha_report", "beta_vector", "cost_report", "predicted_beta", "risk_report"]
-
-
-def _universe_arrays(problem: Problem) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Return the risk model arrays on the universe rows, in universe order."""
-    exposures, factor_covariance, specific_variance = problem.risk_model.arrays()
-    row_of = {asset_id: row for row, asset_id in enumerate(problem.risk_model.asset_ids)}
-    rows = np.fromiter(
-        (row_of[asset_id] for asset_id in problem.universe.ids()), dtype=int, count=len(problem.universe.assets)
-    )
-    return exposures[rows], factor_covariance, specific_variance[rows]
 
 
 def _weight_vector(problem: Problem, weights: Mapping[str, float]) -> np.ndarray:
@@ -236,6 +230,8 @@ def risk_report(
     sigma each sum to the total risk; group contributions sum their assets,
     with assets lacking the attribute under UNASSIGNED. All of it is computed
     in factor form, so the n by n covariance matrix is never formed.
+    It is portfolio_risk_report with the problem's universe and, when active,
+    its benchmark.
 
     Parameters
     ----------
@@ -281,57 +277,7 @@ def risk_report(
         x = w - _benchmark_vector(problem)
     else:
         x = w
-    exposures, factor_covariance, specific_variance = _universe_arrays(problem)
-    factor_ids = problem.risk_model.factor_ids
-    ids = problem.universe.ids()
-    y = exposures.T @ x
-    factor_loading = factor_covariance @ y
-    factor_variance = float(y @ factor_loading)
-    specific_variance_total = float(np.sum(specific_variance * x * x))
-    variance = factor_variance + specific_variance_total
-    total_risk = float(np.sqrt(variance)) if variance > 0.0 else 0.0
-    if total_risk > 0.0:
-        contributions = x * (exposures @ factor_loading + specific_variance * x) / total_risk
-        by_factor_values = y * factor_loading / total_risk
-        specific_contribution = specific_variance_total / total_risk
-    else:
-        contributions = np.zeros_like(x)
-        by_factor_values = np.zeros_like(y)
-        specific_contribution = 0.0
-    by_asset = {asset_id: float(value) for asset_id, value in zip(ids, contributions)}
-    by_factor = {factor_id: float(value) for factor_id, value in zip(factor_ids, by_factor_values)}
-    by_group: dict[str, dict[str, float]] = {}
-    attribute_names: list[str] = []
-    for asset in problem.universe.assets:
-        for attribute in asset.attributes:
-            if attribute not in attribute_names:
-                attribute_names.append(attribute)
-    for attribute in attribute_names:
-        labels: dict[str, float] = {}
-        for asset, value in zip(problem.universe.assets, contributions):
-            label = asset.attributes.get(attribute, UNASSIGNED)
-            labels[label] = labels.get(label, 0.0) + float(value)
-        by_group[attribute] = labels
-    factor_group_risk: dict[str, float] = {}
-    by_factor_group: dict[str, float] = {}
-    for group in problem.risk_model.factor_groups:
-        positions = problem.risk_model.select_factors([group])
-        y_group = y[positions]
-        group_variance = float(y_group @ factor_covariance[np.ix_(positions, positions)] @ y_group)
-        factor_group_risk[group] = float(np.sqrt(max(group_variance, 0.0)))
-        by_factor_group[group] = float(np.sum(by_factor_values[positions]))
-    return RiskReport(
-        total_risk=total_risk,
-        factor_risk=float(np.sqrt(max(factor_variance, 0.0))),
-        specific_risk=float(np.sqrt(specific_variance_total)),
-        factor_exposures={factor_id: float(value) for factor_id, value in zip(factor_ids, y)},
-        by_factor=by_factor,
-        specific_contribution=float(specific_contribution),
-        by_asset=by_asset,
-        by_group=by_group,
-        factor_group_risk=factor_group_risk,
-        by_factor_group=by_factor_group,
-    )
+    return FactorRisk(problem.risk_model, problem.universe.ids()).report(x, problem.universe.assets)
 
 
 def beta_vector(problem: Problem) -> np.ndarray:
@@ -361,10 +307,7 @@ def beta_vector(problem: Problem) -> np.ndarray:
     if problem.benchmark is None:
         raise ValueError("predicted beta requires a benchmark")
     benchmark = _benchmark_vector(problem)
-    exposures, factor_covariance, specific_variance = _universe_arrays(problem)
-    covariance_times_benchmark = (
-        exposures @ (factor_covariance @ (exposures.T @ benchmark)) + specific_variance * benchmark
-    )
+    covariance_times_benchmark = FactorRisk(problem.risk_model, problem.universe.ids()).sigma_times(benchmark)
     benchmark_variance = float(benchmark @ covariance_times_benchmark)
     if benchmark_variance <= 0.0:
         raise ValueError("predicted beta is undefined: benchmark has zero predicted variance")

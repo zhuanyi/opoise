@@ -24,7 +24,7 @@ from ..registry import (
 from .alpha import AlphaTerm, AlphaUncertaintyTerm, EpoTerm
 from .base import OBJECTIVES, ObjectiveBase
 from .cost import TransactionCostTerm
-from .risk import RiskTerm
+from .risk import RiskStdTerm, RiskTerm
 
 
 @overload
@@ -121,6 +121,7 @@ __all__ = [
     "EpoTerm",
     "ObjectiveBase",
     "ObjectiveTerm",
+    "RiskStdTerm",
     "RiskTerm",
     "TransactionCostTerm",
     "categories",

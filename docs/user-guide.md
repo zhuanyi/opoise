@@ -132,16 +132,76 @@ without the attribute appear under `UNASSIGNED`). The contributions at each
 level sum to `total_risk`, which is the standard deviation in the risk model's
 units; for a portfolio with zero risk all contributions are zero. `factor_risk`
 and `specific_risk` are standard deviations, so they add in quadrature, not
-linearly: `total_risk**2 == factor_risk**2 + specific_risk**2`. Use
-`risk_report` on any weights, not only on solved ones, to inspect an existing
-portfolio, and `predicted_beta` for its beta against the benchmark.
+linearly: `total_risk**2 == factor_risk**2 + specific_risk**2`. `risk_report` takes a problem; to evaluate a portfolio from a risk model alone,
+see [Evaluating risk without optimizing](#evaluating-risk-without-optimizing).
+`predicted_beta` gives a portfolio's beta against the benchmark.
+
+## Evaluating risk without optimizing
+
+`portfolio_risk` and `portfolio_risk_report` evaluate any portfolio — for
+example holdings that have drifted since the last rebalance — from a
+`FactorRiskModel` alone: no `Problem`, no objective, no solve. They use the
+code the optimizer uses, so a solved portfolio evaluates to the value the
+solver saw for a `RiskCap` row or a `RiskStdTerm`, and a `RiskTerm` is
+`aversion` times its square.
+
+```python
+from opoise import portfolio_risk, portfolio_risk_report, synthetic_data
+
+data = synthetic_data()
+model = data.risk_model
+holdings = {"A000": 0.30, "A003": 0.25, "A007": 0.25, "A012": 0.20}
+
+print(round(portfolio_risk(model, holdings), 6))
+print(round(portfolio_risk(model, holdings, benchmark=data.benchmark), 6))
+print(round(portfolio_risk(model, holdings, measure="specific"), 6))
+print(round(portfolio_risk(model, holdings, weights={"factor": 1.0, "specific": 0.5}), 6))
+report = portfolio_risk_report(model, holdings, benchmark=data.benchmark, universe=data.universe)
+print(round(report.total_risk, 6), {k: round(v, 6) for k, v in report.by_group["sector"].items()})
+
+growth = {"A000": 1.10, "A003": 0.95, "A007": 1.02, "A012": 0.90}
+value = {i: w * growth[i] for i, w in holdings.items()}
+drifted = {i: v / sum(value.values()) for i, v in value.items()}
+print(round(portfolio_risk(model, drifted, benchmark=data.benchmark), 6))
+```
+
+The lines print the total risk, the tracking error, the specific risk, a
+weighted risk, the active report's total with its sector contributions, and
+the tracking error after one period of drift:
+
+```
+0.191829
+0.135973
+0.115588
+0.173546
+0.135973 {'S0': 0.051109, 'S1': 0.006362, 'S2': 0.030264, 'S3': 0.048238}
+0.134708
+```
+
+- `measure`, `factors` and `weights` take the values and the rules of the
+  `RiskCap` and `RiskStdTerm` fields of the same names, so the configuration
+  you optimize with measures the same thing:
+  `portfolio_risk(model, w, benchmark=b, **cap.model_dump(include={"measure", "factors", "weights"}))`
+  for an `active` cap. A `benchmark` gives active risk, the role of
+  `active=True`. `universe` sets the assets and order of a problem and
+  supplies the grouping attributes; without it the assets are those named in
+  the portfolio and the benchmark, in risk-model order, and `by_group` is
+  empty. `risk_report(problem, weights, active)` returns exactly
+  `portfolio_risk_report(problem.risk_model, weights, benchmark=problem.benchmark if active else None, universe=problem.universe)`.
+  `report.total_risk` and `portfolio_risk` agree to rounding (below 1e-15
+  relative): the report's Euler decomposition uses $y^{\top} F y$,
+  `portfolio_risk` the norm of the risk parts. Bad arguments raise
+  `ValueError` with a message naming the asset, the finiteness problem, the
+  factor selection or the `RiskCap` rule that failed.
+- Inside a custom term's `build`, `ctx.risk` is the problem's `FactorRisk`;
+  `ctx.risk.parts(x, ...)` accepts a cvxpy expression or a numpy vector.
 
 ## Building and solving a problem
 
 `solve` takes a validated `Problem` and returns a `Result`. Everything else is
 derived: the compiler slices the risk model to the universe, builds the weight
 variable, turns each constraint into a row and each objective term into a
-squared norm, and the solver only sees a quadratic or second-order cone
+squared norm or a norm, and the solver only sees a quadratic or second-order cone
 problem.
 
 ```python
@@ -173,7 +233,7 @@ constraint is the binding one.
 
 The default is Clarabel, which solves every problem the package builds. `OSQP` is faster
 on the QP subset (no `risk_cap`, `group_risk_cap` or `group_risk_share_cap`
-row and no `AlphaUncertaintyTerm`) and `solve` raises `SolverCapabilityError` rather than letting it fail
+row, no `AlphaUncertaintyTerm` and no `RiskStdTerm`) and `solve` raises `SolverCapabilityError` rather than letting it fail
 obscurely on a cone problem. `SCS` handles the same classes with looser
 accuracy, and `MOSEK` is optional and licensed by the user: install it with
 `uv pip install 'opoise[mosek]'`. Asking for a solver that is not installed
@@ -1093,6 +1153,44 @@ without an alpha signal returns `None` from both.
 
 Duals and soft penalties are in return-utility units: a soft penalty above
 `|dual|` reproduces the hard solve.
+
+### Return minus volatility or tracking error
+
+`RiskStdTerm` adds a standard-deviation risk term to the objective:
+`aversion * sqrt(x' Sigma_sel x)`, with the same `measure`, `active`,
+`factors` and `weights` fields as `RiskCap`. A common use is expected
+return minus a multiple of volatility or tracking error:
+
+```python
+from opoise import AlphaSignal, AlphaTerm, AssetBounds, Budget, Problem, RiskStdTerm, solve, synthetic_data
+
+data = synthetic_data()
+ids = data.universe.ids()
+alpha = AlphaSignal(values={asset_id: 0.03 - 0.01 * i for i, asset_id in enumerate(ids)})
+problem = Problem(
+    universe=data.universe,
+    risk_model=data.risk_model,
+    benchmark=data.benchmark,
+    alpha=alpha,
+    objective=[AlphaTerm(), RiskStdTerm(aversion=0.5, active=True)],
+    constraints=[
+        Budget(name="budget"),
+        AssetBounds(name="long_only", lower=0.0),
+    ],
+)
+result = solve(problem)
+print(result.status)
+print(round(result.diagnostics.active.total_risk, 6))
+```
+
+With a budget only and no other constraints, `-alpha'w + k * sigma(w)` is
+bounded iff $k \geq \tau = \sqrt{\alpha' P \alpha}$ where $P$ is built from
+the selected risk matrix; below that threshold the status is `unbounded`.
+A singular selected matrix (e.g. `measure="factor"` with no specific part)
+is unbounded at every aversion with a budget only.
+
+To translate a variance aversion $\gamma$ to a std aversion $k$: at the
+optimum $k = 2 \gamma \sigma^*$, so $k$ depends on the solution.
 
 ### Enhanced portfolio optimisation
 

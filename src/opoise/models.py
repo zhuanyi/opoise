@@ -34,7 +34,7 @@ from .constraints import (
     TradeBounds,
 )
 from .costs import TransactionCostModel
-from .objectives import OBJECTIVES, ObjectiveTerm
+from .objectives import OBJECTIVES, ObjectiveTerm, RiskStdTerm
 from .registry import dispatch
 
 UNASSIGNED = "UNASSIGNED"
@@ -504,7 +504,11 @@ class Problem(BaseModel):
         "constraint '<name>': factor '<id>' is selected twice") and a
         constraint named post_trade_fixed while settings.post_trade is set
         ("constraint name 'post_trade_fixed' is reserved for the post-trade
-        filter"). An alpha signal with an unknown asset id raises "alpha:
+        filter"). A ``RiskStdTerm`` whose ``factors`` selection names an
+        unknown group or factor or selects one twice raises "objective term
+        <i> (risk_std): unknown factor or factor group '<entry>'", "objective
+        term <i> (risk_std): factor '<id>' is selected twice".
+        An alpha signal with an unknown asset id raises "alpha:
         unknown asset '<id>'"; an alpha signal whose ids do not cover every
         universe asset with ``missing="error"`` raises "alpha: missing assets:
         ..."; and an objective term whose ``requires_alpha`` class variable is
@@ -619,6 +623,11 @@ class Problem(BaseModel):
                 )
             if getattr(term, "requires_transaction_costs", False) and self.transaction_costs is None:
                 raise ValueError(f"objective term {index} ({term.type}) requires problem.transaction_costs")
+            if isinstance(term, RiskStdTerm) and term.factors is not None:
+                try:
+                    self.risk_model.select_factors(term.factors)
+                except ValueError as error:
+                    raise ValueError(f"objective term {index} ({term.type}): {error}") from None
         epo = [index for index, term in enumerate(self.objective) if term.type == "epo"]
         if epo and any(term.type == "alpha" for term in self.objective):
             raise ValueError(f"objective term {epo[0]} (epo) already contains the alpha; remove the alpha term")

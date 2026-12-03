@@ -41,13 +41,15 @@ class RiskReport(BaseModel):
     specific_contribution : float
         Euler contribution of the specific part to the total risk.
     by_asset : dict of str to float
-        Euler contribution of each asset to the total risk, in universe order;
-        sums to the total risk.
+        Euler contribution of each asset to the total risk, in universe order
+        (without a universe, the assets named in the portfolio and benchmark,
+        in risk-model order); sums to the total risk.
     by_group : dict of str to dict of str to float
         Contribution per grouping attribute, then per label. Every attribute
         set on at least one asset appears, in order of first appearance, and
         its labels in order of first appearance; assets without the attribute
-        are reported under UNASSIGNED.
+        are reported under UNASSIGNED. Empty for a report made without a
+        universe (portfolio_risk_report without one).
     factor_group_risk : dict of str to float
         Stand-alone risk of each named factor group, sqrt(y_g' F_gg y_g) with
         y the portfolio's factor exposures, in the dict order of the risk

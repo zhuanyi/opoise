@@ -23,7 +23,9 @@ class SolverCapabilityError(OpoiseError):
     """Raised when a solver is installed but cannot handle the problem class.
 
     The only case is OSQP asked to solve a problem with
-    second-order cone rows (risk caps); OSQP solves quadratic programs only.
+    second-order cone rows (risk caps) or a cone objective term
+    (``alpha_uncertainty``, ``risk_std``, or ``transaction_cost`` with
+    ``impact_power`` 1.5); OSQP solves quadratic programs only.
     """
 
 

@@ -3,7 +3,7 @@
 Every objective term is a frozen pydantic model with a category and a constant
 type tag; build() turns the model and a compilation context into a convex
 cvxpy expression. The compiler minimises the sum of the terms, and the built-in
-term is aversion times a variance, with no factor of one half.
+risk terms are aversion times a variance or a risk, with no factor of one half.
 """
 from __future__ import annotations
 

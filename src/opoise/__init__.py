@@ -3,7 +3,7 @@
 The package exposes declarative problem models (universe, factor risk model,
 objectives, constraints, solver settings), JSON/YAML workspace files with a
 loader protocol, a risk model provider protocol and an alpha provider
-protocol, a synthetic data generator, risk analytics and a solve entry point.
+protocol, a synthetic data generator, risk analytics for any portfolio and a solve entry point.
 Importing the package does not import cvxpy: solve, compile_problem and
 CompiledProblem are loaded on first use.
 """
@@ -69,6 +69,7 @@ from .objectives import (
     EpoTerm,
     ObjectiveBase,
     ObjectiveTerm,
+    RiskStdTerm,
     RiskTerm,
     TransactionCostTerm,
     objective_types,
@@ -92,6 +93,7 @@ from .result import (
     RiskReport,
     ScaReport,
 )
+from .risk import portfolio_risk, portfolio_risk_report
 from .soft import SoftSpec
 from .synthetic import SyntheticData, synthetic_data
 from .workspace import (
@@ -105,7 +107,7 @@ if TYPE_CHECKING:
     from .compiler import CompiledProblem, compile_problem
     from .optimize import solve
 
-__version__ = "0.9.1"
+__version__ = "0.10.0"
 
 _LAZY = {"solve": "optimize", "compile_problem": "compiler", "CompiledProblem": "compiler"}
 """Public names that need cvxpy, and the module that defines them."""
@@ -188,6 +190,7 @@ __all__ = [
     "RiskCap",
     "RiskModelProvider",
     "RiskReport",
+    "RiskStdTerm",
     "RiskTerm",
     "RoundLots",
     "ScaReport",
@@ -218,6 +221,8 @@ __all__ = [
     "lot_size",
     "lower_convex_envelope",
     "objective_types",
+    "portfolio_risk",
+    "portfolio_risk_report",
     "predicted_beta",
     "register_category",
     "register_constraint",

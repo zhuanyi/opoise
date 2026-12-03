@@ -217,7 +217,7 @@ def test_i6_osqp_refusal_32():
     """I6: OSQP refusal for 3/2 impact term [E8]."""
     msg = ("OSQP solves QPs only; this problem has cone rows "
            "(risk_cap, group_risk_cap, or a transaction_cost_cap with market impact) "
-           "or a cone objective term (alpha_uncertainty, or transaction_cost with impact_power 1.5); "
+           "or a cone objective term (alpha_uncertainty, risk_std, or transaction_cost with impact_power 1.5); "
            "use CLARABEL, SCS or MOSEK")
     p = problem([AlphaTerm(), RiskTerm(aversion=LAM), TransactionCostTerm()],
                 alpha=SIG, initial_holdings=HOLD, transaction_costs=IMP,
@@ -231,7 +231,7 @@ def test_i6_osqp_refusal_cap():
     """I6: OSQP refusal for quadratic impact cap [E8]."""
     msg = ("OSQP solves QPs only; this problem has cone rows "
            "(risk_cap, group_risk_cap, or a transaction_cost_cap with market impact) "
-           "or a cone objective term (alpha_uncertainty, or transaction_cost with impact_power 1.5); "
+           "or a cone objective term (alpha_uncertainty, risk_std, or transaction_cost with impact_power 1.5); "
            "use CLARABEL, SCS or MOSEK")
     imp2 = TransactionCostModel(per_asset={i: AssetCost(impact=float(k)) for i, k in zip(IDS, K)},
                                 impact_power=2.0)

@@ -33,7 +33,7 @@ def test_unknown_objective_type_lists_registered_tags():
     with pytest.raises(ValidationError) as info:
         Problem.model_validate(data)
     assert "unknown objective type 'nope'" in str(info.value) and "risk" in str(info.value)
-    assert {c.name for c in categories("objective")} == {"ALPHA", "COST", "RISK"} and set(objective_types()) == {"alpha", "alpha_uncertainty", "epo", "risk", "transaction_cost"}
+    assert {c.name for c in categories("objective")} == {"ALPHA", "COST", "RISK"} and set(objective_types()) == {"alpha", "alpha_uncertainty", "epo", "risk", "risk_std", "transaction_cost"}
 
 def test_custom_objective_solves_end_to_end(objectives):
     @register_objective

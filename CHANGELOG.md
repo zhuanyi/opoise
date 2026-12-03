@@ -6,6 +6,13 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-03
+
+### Added
+
+- `RiskStdTerm` (type `risk_std`): an objective term on risk as a standard deviation, `aversion * sqrt(x' Σ x)`, with the `measure`, `active`, `factors` and `weights` fields and rules of `RiskCap`. It expresses objectives such as expected return minus a multiple of volatility or of tracking error, which a variance term matches only at an aversion that depends on the solution. It is a second-order cone term, so OSQP refuses problems that contain it. `RiskTerm`, `RiskCap` and existing problems, files and results are unchanged.
+- `portfolio_risk` and `portfolio_risk_report` evaluate the risk of any portfolio from a risk model alone, without a problem or a solve, for example holdings that have not been rebalanced. `portfolio_risk` takes the `measure`, `factors` and `weights` of `RiskCap` and `RiskStdTerm` and a `benchmark` for active risk, and returns the number the optimizer computes for that configuration. The risk algebra now lives in one module, `opoise.risk` (`FactorRisk`), which the compiler, `risk_report` and the new functions share; compiled problems, results and reports are unchanged.
+
 ### Changed
 
 - Type annotations in the package now pass pyright with no errors; CI checks

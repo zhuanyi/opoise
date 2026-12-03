@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Annotated, ClassVar, Literal
 import numpy as np
 from pydantic import Field, model_validator
 
+from .._risk_selection import check_risk_fields, default_risk_measure
 from ..errors import OpoiseError
 from ..registry import Category, register_category
 from ..rows import Row
@@ -82,31 +83,19 @@ class RiskCap(ConstraintBase):
     @model_validator(mode="before")
     @classmethod
     def _default_measure(cls, data):
-        """Turn a dict with factors and no measure or weights into a factor cap."""
-        if (
-            isinstance(data, dict)
-            and data.get("factors") is not None
-            and data.get("weights") is None
-            and "measure" not in data
-        ):
-            return {**data, "measure": "factor"}
-        return data
+        """Turn a dict with factors and no measure or weights into a factor cap.
+
+        Delegates to :func:`opoise._risk_selection.default_risk_measure`.
+        """
+        return default_risk_measure(data)
 
     @model_validator(mode="after")
     def _check_risk_fields(self) -> RiskCap:
-        """Refuse the combinations of measure, factors and weights that have no meaning."""
-        if self.weights is not None:
-            if self.measure != "total":
-                raise ValueError("weights requires measure 'total'")
-            if set(self.weights) != {"factor", "specific"}:
-                raise ValueError("weights: expected the keys 'factor' and 'specific'")
-            if self.weights["factor"] == 0 and self.weights["specific"] == 0:
-                raise ValueError("weights: at least one weight must be positive")
-        if self.factors is not None:
-            if self.measure == "specific":
-                raise ValueError("factors requires measure 'factor' or 'total'")
-            if self.weights is not None and self.weights["factor"] == 0:
-                raise ValueError("factors has no effect with a factor weight of 0")
+        """Refuse the combinations of measure, factors and weights that have no meaning.
+
+        Delegates to :func:`opoise._risk_selection.check_risk_fields`.
+        """
+        check_risk_fields(self.measure, self.factors, self.weights)
         return self
 
     def build(self, ctx: CompileContext) -> Row:
@@ -132,22 +121,8 @@ class RiskCap(ConstraintBase):
         """
         import cvxpy as cp
 
-        if self.factors is None and self.weights is None:
-            expression = cp.hstack([cp.norm(ctx.risk_parts(ctx.x(self.active), self.measure), 2)])
-        else:
-            x = ctx.x(self.active)
-            if self.weights is not None:
-                factor_weight = float(self.weights["factor"])
-                specific_weight = float(self.weights["specific"])
-            else:
-                factor_weight = 1.0
-                specific_weight = 0.0 if self.measure == "factor" else 1.0
-            blocks = []
-            if factor_weight > 0:
-                blocks.append(np.sqrt(factor_weight) * ctx.factor_parts(x, self.factors))
-            if specific_weight > 0:
-                blocks.append(cp.multiply(np.sqrt(specific_weight) * ctx.sqrt_d, x))
-            expression = cp.hstack([cp.norm(cp.hstack(blocks), 2)])
+        parts = ctx.selected_risk_parts(ctx.x(self.active), self.measure, self.factors, self.weights)
+        expression = cp.hstack([cp.norm(parts, 2)])
         return Row(
             constraint=self.name,
             labels=[self.name],

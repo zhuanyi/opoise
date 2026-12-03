@@ -11,7 +11,8 @@ call a solver import cvxpy, so 'import opoise' leaves it unloaded.
 """
 from __future__ import annotations
 
-from typing import cast
+from collections.abc import Mapping
+from typing import Literal, cast
 
 import cvxpy as cp
 import numpy as np
@@ -19,6 +20,7 @@ import numpy as np
 from .costs import AssetCost
 from .diagnostics import beta_vector
 from .models import Problem
+from .risk import FactorRisk
 from .rows import Row
 
 __all__ = ["CompileContext", "Row"]
@@ -55,6 +57,9 @@ class CompileContext:
         norm is x-transpose B F B-transpose x.
     sqrt_d : numpy.ndarray
         Square roots of the specific variances, shape (n,).
+    risk : FactorRisk
+        The risk algebra on the universe rows; B, F, d, LtBt, sqrt_d and
+        variance are its arrays, and the risk methods below delegate to it.
     w0 : numpy.ndarray
         Initial holdings in universe order, zero where not declared.
     b : numpy.ndarray or None
@@ -126,6 +131,7 @@ class CompileContext:
     d: np.ndarray
     LtBt: np.ndarray
     sqrt_d: np.ndarray
+    risk: FactorRisk
     w0: np.ndarray
     b: np.ndarray | None
     beta: np.ndarray | None
@@ -165,17 +171,13 @@ class CompileContext:
         self.ids = problem.universe.ids()
         self.n = len(self.ids)
         self.index = {asset_id: position for position, asset_id in enumerate(self.ids)}
-        exposures, factor_covariance, specific_variance = problem.risk_model.arrays()
-        row_of = {asset_id: row for row, asset_id in enumerate(problem.risk_model.asset_ids)}
-        rows = np.fromiter((row_of[asset_id] for asset_id in self.ids), dtype=int, count=self.n)
-        self.B = exposures[rows]
-        self.F = factor_covariance
-        self.d = specific_variance[rows]
-        eigenvalues, eigenvectors = np.linalg.eigh(self.F)
-        factor_root = eigenvectors * np.sqrt(np.clip(eigenvalues, 0.0, None))
-        self.LtBt = factor_root.T @ self.B.T
-        self.sqrt_d = np.sqrt(self.d)
-        self.variance = np.sum(self.LtBt**2, axis=0) + self.d
+        self.risk = FactorRisk(problem.risk_model, self.ids)
+        self.B = self.risk.B
+        self.F = self.risk.F
+        self.d = self.risk.d
+        self.LtBt = self.risk.LtBt
+        self.sqrt_d = self.risk.sqrt_d
+        self.variance = self.risk.variance
         holdings = problem.initial_holdings
         self.w0 = np.fromiter(
             (holdings.get(asset_id, 0.0) for asset_id in self.ids), dtype=float, count=self.n
@@ -572,14 +574,10 @@ class CompileContext:
         ------
         ValueError
             If measure is not one of the three names.
+
+        Delegates to FactorRisk.parts.
         """
-        if measure == "total":
-            return cp.hstack([self.LtBt @ x, cp.multiply(self.sqrt_d, x)])
-        if measure == "factor":
-            return self.LtBt @ x
-        if measure == "specific":
-            return cp.multiply(self.sqrt_d, x)
-        raise ValueError(f"unknown measure '{measure}'")
+        return self.risk.parts(x, measure)
 
     def factor_parts(self, x: cp.Expression, entries: list[str] | None = None) -> cp.Expression:
         """Return the factor block of the risk parts, optionally of a selection.
@@ -611,14 +609,44 @@ class CompileContext:
         ValueError
             From FactorRiskModel.select_factors if an entry is unknown or a
             factor is selected twice.
+
+        Delegates to FactorRisk.factor_root.
         """
-        if entries is None:
-            return self.LtBt @ x
-        positions = self.problem.risk_model.select_factors(entries)
-        block = self.F[np.ix_(positions, positions)]
-        eigenvalues, eigenvectors = np.linalg.eigh(block)
-        root = eigenvectors * np.sqrt(np.clip(eigenvalues, 0.0, None))
-        return (root.T @ self.B[:, positions].T) @ x
+        return self.risk.factor_root(entries) @ x
+
+    def selected_risk_parts(
+        self,
+        x: cp.Expression,
+        measure: str,
+        factors: list[str] | None = None,
+        weights: Mapping[Literal["factor", "specific"], float] | None = None,
+    ) -> cp.Expression:
+        """Return the vector whose 2-norm is the risk a RiskCap or RiskStdTerm measures.
+
+        Without factors and weights this is risk_parts(x, measure). Otherwise it
+        stacks sqrt(a) times the factor parts of the selection and sqrt(b)
+        times sqrt(d) times x, so its squared norm is a times the factor
+        variance of the selection plus b times the specific variance.
+
+        Parameters
+        ----------
+        x : cvxpy.Expression
+            Weights or active weights, shape (n,).
+        measure : str
+            "total", "factor" or "specific".
+        factors : list of str or None
+            Group names or factor ids selecting a factor sub-block.
+        weights : dict of str to float or None
+            Weights on variance, keys "factor" and "specific".
+
+        Returns
+        -------
+        cvxpy.Expression
+            Expression whose 2-norm is the requested risk.
+
+        Delegates to FactorRisk.parts.
+        """
+        return self.risk.parts(x, measure, factors, weights)
 
     def sigma_times(self, v: np.ndarray) -> np.ndarray:
         """Return the risk covariance applied to a vector, in factor form.
@@ -635,8 +663,10 @@ class CompileContext:
         -------
         numpy.ndarray
             Sigma v, shape (n,).
+
+        Delegates to FactorRisk.sigma_times.
         """
-        return self.B @ (self.F @ (self.B.T @ v)) + self.d * v
+        return self.risk.sigma_times(v)
 
     def group_mask(self, attribute: str, label: str) -> np.ndarray:
         """Return the 0/1 mask of the assets carrying one group label.

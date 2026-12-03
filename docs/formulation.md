@@ -100,9 +100,10 @@ are disjoint, so the Euler contributions of the named groups plus the
 ungrouped factors' contributions plus the specific contribution sum to
 `total_risk`.
 
-Every number is computed in numpy from the final weights, in factor form, by
-`risk_report`; it does not depend on solver internals, so the same function
-analyses any portfolio:
+Every number is computed in numpy, in factor form, by `FactorRisk.report` in
+`opoise.risk`, which `risk_report` (from a problem) and `portfolio_risk_report`
+(from a risk model alone) both call; it does not depend on solver internals, so
+it analyses any portfolio:
 
 ```python
 import numpy as np
@@ -125,9 +126,44 @@ print(round(predicted_beta(problem, data.benchmark), 12))
 The first two lines are zero up to rounding: the contributions add up to the
 total risk at every level, and the benchmark's beta is one.
 
+## Risk of any portfolio
+
+With $x = w$ (absolute risk) or $x = w - b$ (active risk against a benchmark
+$b$), a selection $S$ of factors (all factors when none is given) and variance
+weights $(a, b)$ — from the `weights` argument, or $(1, 1)$ for total, $(1, 0)$
+for factor, $(0, 1)$ for specific, as for `RiskCap` — the risk parts are
+
+$$
+\operatorname{parts}_{a,b,S}(x) = \begin{bmatrix} \sqrt{a}\, L_S^{\top} B_S^{\top} x \\ \sqrt{b}\, \sqrt{d} \circ x \end{bmatrix}
+$$
+
+(a block is omitted when its weight is zero) and the risk is their 2-norm:
+
+$$
+\sigma_{a,b,S}(x) = \lVert \operatorname{parts}_{a,b,S}(x) \rVert_2 = \sqrt{a\, x^{\top} B_S F_{SS} B_S^{\top} x + b\, x^{\top} \operatorname{diag}(d)\, x}.
+$$
+
+`opoise.risk.FactorRisk.parts` builds the parts for a numpy vector and for a
+cvxpy expression from the same arrays, so `portfolio_risk`, `RiskCap`,
+`RiskStdTerm`, `RiskTerm`, `GroupRiskCap` and `AlphaUncertaintyTerm(omega="risk")`
+share one formula and agree exactly at equal weights.
+
+The report's Euler decomposition uses the quadratic form $y^{\top} F y + \sum d_i x_i^2$
+with $y = B^{\top} x$; `portfolio_risk` uses the norm of the parts. With a
+positive-semidefinite $F$ the two routes give the same variance; in floating
+point they differ by rounding. When $F$ has a slightly negative eigenvalue (the
+model accepts down to $-10^{-10} \max(1, \lambda_{\max})$), the norm route
+clips it to zero and the quadratic route keeps it; the difference is below
+$10^{-10} \lVert y \rVert^2$.
+
+Active risk without a universe: $x$ lives on the assets named in the portfolio
+and the benchmark. An asset with zero weight in both contributes nothing to
+$x$, so the value equals the evaluation over the full universe.
+
 ## Objective
 
-The objective is a sum of terms, one positive aversion times one variance each;
+The objective is a sum of convex terms; risk enters as a variance
+(`RiskTerm`) or as a standard deviation (`RiskStdTerm`);
 minimising it is the whole of a problem's preference. Every term is convex, so
 any sum of them stays convex, and the minimisation has no factor of one half.
 
@@ -163,7 +199,58 @@ stacked, and the sum of a `factor` term and a `specific` term with the same
 aversion equals one `total` term. A weighted factor and specific objective is
 those two terms with their own aversions,
 `a * RiskTerm(measure="factor") + b * RiskTerm(measure="specific")`; no
-factor selection is offered on an objective term.
+factor selection is offered on `RiskTerm`; `RiskStdTerm` offers `factors` and
+`weights`. For risk as a standard deviation use `RiskStdTerm`; `factors` and
+`weights` are not offered on `RiskTerm` because two terms already weight
+factor and specific variance.
+
+### `RiskStdTerm`
+
+Fields: `type` (constant `"risk_std"`), `measure` (`"total"`, `"factor"` or
+`"specific"`), `active`, `aversion` (strictly positive), `factors` (optional
+list of group names or factor ids), `weights` (optional dict with keys
+`"factor"` and `"specific"`). The objective adds:
+
+$$
+k \sqrt{a \lVert L_S^{\top} B_S^{\top} x \rVert_2^2 + b \lVert \sqrt{d} \circ x \rVert_2^2}
+$$
+
+with $(a, b, S)$ as for `RiskCap`: without `factors` and `weights`,
+`measure` gives $(1, 1)$ (`"total"`), $(1, 0)$ (`"factor"`) or $(0, 1)$
+(`"specific"`) over every factor; `factors` alone defaults `measure` to
+`"factor"` and gives $(1, 0)$ over the selection; `factors` with
+`measure="total"` gives $(1, 1)$ over the selection; `weights` gives
+$(w_f, w_s)$ and requires `measure="total"`.
+
+Convexity: second-order cone; a norm of an affine map, convex; OSQP cannot
+solve it (use Clarabel, SCS or MOSEK).
+
+With a budget only, minimising $k\,\sigma(w)$ gives the minimum-variance
+portfolio $w = \Sigma^{-1} 1 / 1^{\top} \Sigma^{-1} 1$ for every $k > 0$.
+
+Where $\sigma_M(x^*) > 0$ the term is differentiable with gradient
+$k M x / \sigma_M$, so $x^*$ also solves the problem with a `RiskTerm`-style
+variance aversion $\gamma^* = k / (2 \sigma_M(x^*))$ — which depends on the
+optimum, so no single variance term reproduces it.
+
+With a budget only and $M$ positive definite (any `weights` with both entries
+positive, `measure="specific"`, or `measure="total"` with `factors` unset),
+$-\alpha'w + k \sigma_M(w)$ is bounded iff $k \geq \tau = \sqrt{\alpha' P \alpha}$,
+$P = M^{-1} - M^{-1} 1 1' M^{-1} / 1' M^{-1} 1$; below $\tau$ the status is
+`unbounded`. When $M$ is singular (a factor measure, a factor sub-block
+without a specific part) there is a zero-risk direction with nonzero alpha,
+so the problem is unbounded for every $k$ unless other rows bound the null
+space of $M$.
+
+At $\sigma_M(x) = 0$ (e.g. $w = b$ feasible) the term is not differentiable;
+the cone solvers handle it and the duals there are one subgradient.
+
+With `measure="total"` and no `factors`/`weights`, the term equals
+`AlphaUncertaintyTerm(kappa=k, omega="risk")` with anchor `"none"` (or
+`"benchmark"` when `active`); both compile to the same cone.
+
+Units of `aversion`: objective units per unit of risk (`RiskTerm.aversion` is
+per unit of variance).
 
 ### `AlphaTerm`
 
@@ -247,6 +334,8 @@ $$
 
 Minimising the negative of it plus risk gives `AlphaTerm` + `RiskTerm` +
 `AlphaUncertaintyTerm`, where the last is $\kappa\,\|\Omega^{1/2}(w - a)\|_2$.
+With `omega="risk"` it is the same cone as `RiskStdTerm` and needs an alpha
+signal.
 
 How $\Omega$ is supplied (`omega`):
 

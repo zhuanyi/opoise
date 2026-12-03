@@ -26,7 +26,8 @@ $$
 
 on the rows of the model. Risk is the standard deviation in the units of
 $\Sigma$: annualise all three inputs consistently (or none), and remember that
-caps are on risk while objectives use variance.
+caps are on risk; objective risk terms use variance (`RiskTerm`) or risk
+(`RiskStdTerm`).
 
 The model may cover more assets than the universe; a problem uses the universe
 rows in universe order. The engine never forms the $n \times n$ matrix
@@ -46,6 +47,7 @@ rejected because active risk would be undefined.
 - Everything is expressed as a minimisation.
 - A variance term contributes $\text{aversion} \cdot x^{\top} \Sigma x$ with no
   factor of one half.
+- A risk term contributes $\text{aversion} \cdot \sqrt{x^{\top} \Sigma x}$.
 - Weights are fractions of NAV; a fully invested long-only portfolio sums to 1.
 - Turnover is **two-way**: $\sum_i |w_i - w0_i|$ against the initial holdings;
   one-way turnover is half of it.

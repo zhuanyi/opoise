@@ -30,6 +30,8 @@ On GitHub or Forgejo this page shows only the `:::` directives. Build the site w
 
 ::: opoise.diagnostics
 
+::: opoise.risk
+
 ::: opoise.context
 
 ::: opoise.rows
@@ -47,3 +49,5 @@ On GitHub or Forgejo this page shows only the `:::` directives. Build the site w
 ::: opoise.sca
 
 ::: opoise.mip
+
+::: opoise._risk_selection

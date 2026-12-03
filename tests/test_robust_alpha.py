@@ -177,7 +177,7 @@ def test_robust_osqp_refused():
     msg = (
         "OSQP solves QPs only; this problem has cone rows "
         "(risk_cap, group_risk_cap, or a transaction_cost_cap with market impact) "
-        "or a cone objective term (alpha_uncertainty, or transaction_cost with impact_power 1.5); "
+        "or a cone objective term (alpha_uncertainty, risk_std, or transaction_cost with impact_power 1.5); "
         "use CLARABEL, SCS or MOSEK"
     )
     with pytest.raises(SolverCapabilityError, match=re.escape(msg)):
