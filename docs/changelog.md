@@ -6,6 +6,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-03
+
+### Added
+
+- `run_scenarios` solves many variants of one problem and returns one record per scenario with the status, the parameter values, the metrics of the result (objective, risk, active risk, expected return, active expected return, turnover, number of holdings, cost, beta, solve time) and the full result. Scenarios come as a dict of lists (every combination) or a list of dicts; a parameter is named by a path such as `constraints[turnover].limit` or `objective[risk].aversion`. Infeasible scenarios and errors are recorded and the sweep goes on; `n_jobs` solves scenarios in worker processes with identical results. `scenario_frontier` returns the non-dominated scenarios for two or more chosen metrics, and `apply_scenario` builds the problem of one scenario. No existing behaviour changes.
+
 ## [0.10.0] - 2026-12-03
 
 ### Added

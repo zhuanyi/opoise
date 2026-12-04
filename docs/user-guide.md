@@ -1466,6 +1466,123 @@ Output:
 trades ($\ge 0$, None when nothing was convexified). Inspect `convexified` to
 find assets where the fitted curve has a wiggle and fix it upstream.
 
+## Scenario sweeps
+
+A sweep solves many variants of one problem — different turnover limits,
+risk caps, aversions — and returns one record per scenario so the results
+can be compared side by side.  It is meant for exploration at a prompt or
+in a notebook: results live in memory, nothing is stored on disk, and no
+plot is made.
+
+```python
+from opoise import (
+    AlphaSignal, AlphaTerm, AssetBounds, Budget, Problem, RiskCap, RiskTerm, Turnover,
+    run_scenarios, scenario_frontier, synthetic_data,
+)
+
+data = synthetic_data(n_assets=12, n_factors=3, n_sectors=3, seed=3)
+ids = data.universe.ids()
+alpha = AlphaSignal(values={i: 0.002 * ((k * 5) % 7 - 3) for k, i in enumerate(ids)})
+problem = Problem(
+    universe=data.universe,
+    risk_model=data.risk_model,
+    benchmark=data.benchmark,
+    alpha=alpha,
+    initial_holdings={i: 1 / 12 for i in ids},
+    objective=[AlphaTerm(scale=1.0), RiskTerm(aversion=5.0, active=True)],
+    constraints=[
+        Budget(name="budget"),
+        AssetBounds(name="long_only", lower=0.0, upper=0.3),
+        Turnover(name="turnover", limit=0.5),
+        RiskCap(name="te", active=True, limit=0.05),
+    ],
+)
+
+sweep = run_scenarios(problem, {
+    "constraints[turnover].limit": [0.1, 0.3, 0.6],
+    "constraints[te].limit": [0.03, 0.05],
+})
+for r in sweep:
+    risk = "-" if r.active_risk is None else f"{r.active_risk:.4f}"
+    print(r.index, list(r.params.values()), r.status, risk)
+
+front = scenario_frontier(sweep, {"turnover": "min", "active_risk": "min"})
+print([r.index for r in front])
+rows = sweep.to_rows()
+print(sorted(rows[0]))
+```
+
+The loop prints one line per scenario (the limits, the status, the active
+risk of the solution); a scenario with limits that cannot all hold is
+`infeasible` and the sweep goes on.  The next line is the indices of the
+scenarios on the frontier of turnover against active risk (two scenarios
+that give the same portfolio are both kept).  The last line lists the
+columns of a flat row:
+
+```
+0 [0.1, 0.03] infeasible -
+1 [0.1, 0.05] infeasible -
+2 [0.3, 0.03] infeasible -
+3 [0.3, 0.05] optimal 0.0376
+4 [0.6, 0.03] optimal 0.0161
+5 [0.6, 0.05] optimal 0.0161
+[3, 4, 5]
+['active_expected_return', 'active_risk', 'beta', 'constraints[te].limit', 'constraints[turnover].limit', 'expected_return', 'index', 'message', 'n_holdings', 'objective_value', 'solve_seconds', 'status', 'total_risk', 'transaction_cost', 'turnover']
+```
+
+**Naming a parameter.** A parameter is a dotted path with optional bracket
+selectors.  A constraint is addressed by its unique name
+(`constraints[turnover].limit`); an objective term by position
+(`objective[1].aversion`) or by its type tag when the tag is unique
+(`objective[risk].aversion`); a dict field by its key
+(`settings.solver_options[max_iter]`).  Errors name the available options
+when a name, index or key is not found.
+
+**Input forms.** A dict of lists produces the Cartesian product (first key
+slowest); a list of dicts runs the scenarios exactly as given, in order, and
+the key sets may differ between dicts.  An empty dict `{}` is the base
+problem unchanged.  numpy arrays and ranges are accepted as value lists;
+numpy scalars are converted to Python scalars.
+
+**What a record holds.** Each record carries the scenario index, the
+parameter values, the status (`optimal`, `optimal_inaccurate`, `infeasible`,
+`unbounded` or `error`), a message, ten metric fields (objective, total
+risk, active risk, expected return, active expected return, turnover, number
+of holdings, transaction cost, beta, solve time) and the full `Result`.
+`apply_scenario(problem, record.params)` rebuilds the problem that scenario
+solved.
+
+**Failures.** An invalid value, an infeasible solve and a solver error each
+become a record; the sweep never aborts on a single-scenario failure.
+Ctrl-C returns the records finished so far with `interrupted=True` and a
+warning; pass `on_interrupt="raise"` to re-raise instead.
+
+**The frontier.** `scenario_frontier(records, {metric: "min"/"max", ...})`
+returns the non-dominated records for two or more chosen metrics.  Two
+values are considered equal within a relative tolerance (`tol=1e-5` by
+default); records that are equal in every chosen metric do not dominate
+each other and are all kept.  Only solved records with every chosen metric
+present are eligible.
+
+**Large sweeps.** `max_scenarios` (default 10 000) refuses to expand a
+product larger than the limit; the count is computed from the lengths
+before anything is materialised.  `keep_results=False` drops the full
+`Result` from every record (the metrics are still copied), which keeps
+memory down for big sweeps.  Setting `diagnose_infeasibility=False` in the
+base problem's solver settings skips the per-constraint diagnosis and saves
+one extra solve per infeasible scenario.  `n_jobs > 1` solves scenarios in
+worker processes started with `spawn`; the results are identical to the
+serial run and in input order.  Each worker takes about a second to start,
+so `n_jobs` pays for itself only when one scenario takes seconds (MIP,
+share-of-risk caps, hierarchy).  Classes defined in a notebook cell cannot
+be sent to workers; define them in an importable module or use `n_jobs=1`.
+Set `OMP_NUM_THREADS` to share cores between workers.
+
+**Data frames.** `pandas.DataFrame(sweep.to_rows())` gives a frame of the
+flat rows; pandas is not required by Opoise.
+
+The package does not plot, store or version results.
+
 ## Extending Opoise
 
 The engine has no knowledge of where its data comes from or how a file is

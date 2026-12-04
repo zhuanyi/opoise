@@ -32,6 +32,8 @@ On GitHub or Forgejo this page shows only the `:::` directives. Build the site w
 
 ::: opoise.risk
 
+::: opoise.scenarios
+
 ::: opoise.context
 
 ::: opoise.rows
